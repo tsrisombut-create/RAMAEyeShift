@@ -309,12 +309,13 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         where("year", "==", year)
       );
       const snap = await getDocs(q);
-      snap.docs.forEach(d => {
+      await Promise.all(snap.docs.map(d => {
         const ryears: ResidencyYear[] = (d.data().selectedYears as ResidencyYear[]) || [];
         if (ryears.some(ry => yearSet.has(ry))) {
-          deleteDoc(doc(db, "schedules", d.id)).catch(console.error);
+          return deleteDoc(doc(db, "schedules", d.id)).catch(console.error);
         }
-      });
+        return Promise.resolve();
+      }));
     } catch (err) {
       console.error("Error purging stale schedules from Firestore:", err);
     }
@@ -346,13 +347,18 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   // generateSchedule implementation (kept for single-year backward compat)
   const generateSchedule = (month: number, year: number, selectedYears?: Set<ResidencyYear>): ShiftSchedule => {
     const rySet = selectedYears || new Set(Object.values(ResidencyYear) as ResidencyYear[]);
-    const currentYearSet = Array.from(rySet).sort().join(',');
 
-    const filtered = schedules.filter(s => {
-      const isSameTime = s.month === month && s.year === year;
-      const sYearSet = [...s.selectedYears].sort().join(',');
-      return !(isSameTime && sYearSet === currentYearSet);
+    // Purge any existing schedule (in-memory + Firestore) whose residency
+    // years overlap with what we're about to generate, so the same R-year
+    // never ends up with two docs in the same month.
+    const toDelete = schedules.filter(s =>
+      s.month === month && s.year === year &&
+      s.selectedYears.some(ry => rySet.has(ry))
+    );
+    toDelete.forEach(s => {
+      deleteDoc(doc(db, "schedules", s.id)).catch(err => console.error("Error purging stale schedule:", err));
     });
+    const filtered = schedules.filter(s => !toDelete.includes(s));
 
     const ry = Array.from(rySet)[0];
     const schedule = buildScheduleForYear(month, year, ry, filtered);
@@ -401,13 +407,25 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const engMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const thaiDays = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
 
+  // Collapse duplicate schedules per residency year (latest createdAt wins).
+  // Prevents the same doctor appearing twice in LINE/CSV exports when a
+  // residency year has been regenerated and a stale doc still lingers.
+  const dedupeSchedulesByYear = (monthSchedules: ShiftSchedule[]): ShiftSchedule[] => {
+    const byYear = new Map<ResidencyYear, ShiftSchedule>();
+    [...monthSchedules]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .forEach(s => s.selectedYears.forEach(ry => {
+        if (!byYear.has(ry)) byYear.set(ry, s);
+      }));
+    return Array.from(new Set(byYear.values()));
+  };
+
   const generateLineMessage = (monthSchedules: ShiftSchedule[], filterYears?: Set<ResidencyYear>): string => {
     if (monthSchedules.length === 0) return "";
     const first = monthSchedules[0];
     const lines = ["Shift Schedule", `${engMonths[first.month - 1]} ${first.year}`, "─────────────────────────"];
-    
-    // Sort schedules by year for consistent ordering in the line string
-    const sortedScheds = [...monthSchedules]
+
+    const sortedScheds = dedupeSchedulesByYear(monthSchedules)
       .filter(s => !filterYears || s.selectedYears.some(ry => filterYears.has(ry)))
       .sort((a,b) => {
         const minA = Math.min(...a.selectedYears);
@@ -464,7 +482,9 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   };
 
   const generateCombinedCSV = (month: number, year: number): string => {
-    const monthSchedules = schedules.filter(s => s.month === month && s.year === year);
+    const monthSchedules = dedupeSchedulesByYear(
+      schedules.filter(s => s.month === month && s.year === year)
+    );
     if (monthSchedules.length === 0) return "";
     const rows = ["Date,Day,Doctor,Residency,Type,Schedule Group"];
     monthSchedules.forEach(schedule => {

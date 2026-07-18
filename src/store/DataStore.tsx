@@ -171,16 +171,46 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   ): ShiftSchedule => {
     const daysInMonth = new Date(year, month, 0).getDate();
     const eligibleDoctors = doctors.filter(d => d.residencyYear === ry);
-    const prevMonth = month === 1 ? 12 : month - 1;
-    const prevYear = month === 1 ? year - 1 : year;
     const ryKey = String(ry);
+    const dayNumber = (y: number, m: number, d: number) => Math.round(new Date(y, m - 1, d).getTime() / 86400000);
 
-    const prevSched = workingSchedules.find(s =>
-      s.month === prevMonth && s.year === prevYear &&
-      [...s.selectedYears].sort().join(',') === ryKey
-    );
-    const lastDayPrev = new Date(prevYear, prevMonth, 0).getDate();
-    let lastAssignedId = prevSched?.assignments.find(a => a.day === lastDayPrev)?.doctorId ?? null;
+    // Length of the consecutive weekend/holiday "special day" block each day belongs to
+    // (0 if it's a regular working day). A block of exactly 3 is a "long holiday"
+    // (long3), more than 3 is "extra-long" (extraLong) — mirrors the block detection
+    // used for the workload analytics in DoctorManagement.tsx.
+    const blockLenCache = new Map<string, number[]>();
+    const computeBlockLens = (y: number, m: number): number[] => {
+      const dIM = new Date(y, m, 0).getDate();
+      const lens = new Array(dIM + 1).fill(0);
+      const isSpecialDay = (d: number) => {
+        const dow = new Date(y, m - 1, d).getDay();
+        if (dow === 0 || dow === 6) return true;
+        return holidays.some(h => {
+          const hd = new Date(h.date);
+          return hd.getFullYear() === y && hd.getMonth() === m - 1 && hd.getDate() === d;
+        });
+      };
+      let blkStart = -1;
+      for (let d = 1; d <= dIM; d++) {
+        if (isSpecialDay(d)) { if (blkStart === -1) blkStart = d; }
+        else if (blkStart !== -1) {
+          const len = d - blkStart;
+          for (let x = blkStart; x < d; x++) lens[x] = len;
+          blkStart = -1;
+        }
+      }
+      if (blkStart !== -1) {
+        const len = dIM - blkStart + 1;
+        for (let x = blkStart; x <= dIM; x++) lens[x] = len;
+      }
+      return lens;
+    };
+    const getBlockLens = (y: number, m: number): number[] => {
+      const key = `${y}-${m}`;
+      if (!blockLenCache.has(key)) blockLenCache.set(key, computeBlockLens(y, m));
+      return blockLenCache.get(key)!;
+    };
+    const curBlockLens = getBlockLens(year, month);
 
     // All prior schedules for THIS residency year (used for the history tie-breaker)
     const priorScheds = workingSchedules.filter(s =>
@@ -188,28 +218,53 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       (s.year < year || (s.year === year && s.month < month))
     );
 
+    // Most recent day each doctor worked, as an absolute day number — lets us
+    // enforce a minimum rest gap across month boundaries, not just "not yesterday".
+    const lastShiftDay = new Map<string, number>();
+    priorScheds.forEach(s => {
+      s.assignments.forEach(a => {
+        if (!a.doctorId) return;
+        const serial = dayNumber(s.year, s.month, a.day);
+        const prev = lastShiftDay.get(a.doctorId);
+        if (prev === undefined || serial > prev) lastShiftDay.set(a.doctorId, serial);
+      });
+    });
+
     // Cumulative historical counts per doctor: baseline (paper) + every prior app schedule.
     // Used as a TIE-BREAKER only — not as the primary balancing criterion.
     // Primary balance happens in-month so every doctor gets a fair share each month.
     const histWeekday = new Map<string, number>();
     const histFriday = new Map<string, number>();
     const histWeekend = new Map<string, number>();
+    // Cumulative shifts falling inside a 3-day / >3-day holiday block — baseline
+    // (paper) + every prior app schedule. Without this, the day-of-week counters
+    // above can't tell "worked every Songkran for 3 years" from "worked normal weekends".
+    const histLong3 = new Map<string, number>();
+    const histExtraLong = new Map<string, number>();
     eligibleDoctors.forEach(d => {
       const b = d.baselines || {};
       let wkday = b.weekdayPrev ?? 0;
       let fri = 0;
       let wkend = b.weekendPrev ?? 0;
+      let long3 = b.longHoliday3Prev ?? 0;
+      let extraLong = b.extraLongHolidayPrev ?? 0;
       priorScheds.forEach(s => {
+        const lens = getBlockLens(s.year, s.month);
         s.assignments.filter(a => a.doctorId === d.id).forEach(a => {
           const dow = new Date(s.year, s.month - 1, a.day).getDay();
           if (dow === 0 || dow === 6) wkend++;
           else if (dow === 5) fri++;
           else wkday++;
+          const len = lens[a.day] ?? 0;
+          if (len === 3) long3++;
+          else if (len > 3) extraLong++;
         });
       });
       histWeekday.set(d.id, wkday);
       histFriday.set(d.id, fri);
       histWeekend.set(d.id, wkend);
+      histLong3.set(d.id, long3);
+      histExtraLong.set(d.id, extraLong);
     });
 
     // In-month per-type counters — reset to 0 each month so within-month balance is fair.
@@ -220,6 +275,12 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       weekdayShifts.set(d.id, 0);
       fridayShifts.set(d.id, 0);
       weekendShifts.set(d.id, 0);
+    });
+    const long3Shifts = new Map<string, number>();
+    const extraLongShifts = new Map<string, number>();
+    eligibleDoctors.forEach(d => {
+      long3Shifts.set(d.id, 0);
+      extraLongShifts.set(d.id, 0);
     });
 
     // Total shifts this month per doctor — used as a tie-breaker so that
@@ -243,8 +304,29 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         (isWeekdayHoliday || !d.offDays.includes(dow)) &&
         !d.blackoutPeriods.some(b => day >= b.startDay && day <= b.endDay);
 
+      // Is today part of a 3+ day consecutive weekend/holiday block?
+      const blockLen = curBlockLens[day] ?? 0;
+      const blockBucket: 'long3' | 'extraLong' | null =
+        blockLen === 3 ? 'long3' : blockLen > 3 ? 'extraLong' : null;
+
       const pickBest = (pool: (typeof eligibleDoctors)): (typeof eligibleDoctors)[0] | null => {
         if (pool.length === 0) return null;
+
+        // 0) On long-holiday-block days, prefer fewest cumulative shifts inside such
+        //    blocks (this month + history/baseline). The weekday/friday/weekend
+        //    counters below can't see this dimension, so without it one doctor can
+        //    get stuck covering every Songkran/New Year while looking "balanced".
+        if (blockBucket) {
+          const blockShiftMap = blockBucket === 'long3' ? long3Shifts : extraLongShifts;
+          const blockHistMap = blockBucket === 'long3' ? histLong3 : histExtraLong;
+          const blockCount = (d: (typeof eligibleDoctors)[0]) =>
+            (blockShiftMap.get(d.id) ?? 0) + (blockHistMap.get(d.id) ?? 0);
+          const minBlock = Math.min(...pool.map(blockCount));
+          const blockTied = pool.filter(d => blockCount(d) === minBlock);
+          if (blockTied.length === 1) return blockTied[0];
+          pool = blockTied;
+        }
+
         let shiftMap: Map<string, number>;
         let histMap: Map<string, number>;
         if (isWeekend)      { shiftMap = weekendShifts; histMap = histWeekend; }
@@ -270,15 +352,19 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return tied[Math.floor(Math.random() * tied.length)];
       };
 
-      // Two-pass for ALL day types: prefer non-consecutive, fall back to allowing
-      // consecutive only if there is genuinely no other eligible doctor. This
-      // prevents 3-day runs (e.g. Thu→Fri→Sat for one doctor) while still
-      // letting the per-type counters (weekday/friday/weekend) balance the load.
-      const nonConsec = eligibleDoctors.filter(d => isAvailable(d) && d.id !== lastAssignedId);
-      let selectedDoc = pickBest(nonConsec);
-      if (!selectedDoc) {
-        selectedDoc = pickBest(eligibleDoctors.filter(d => isAvailable(d)));
-      }
+      // Rest-gap cascade: prefer doctors rested ≥3 days, then ≥2, then anyone
+      // available at all. Soft preference — never leaves a day vacant just to
+      // enforce rest; only relaxes the gap when no better-rested doctor exists.
+      const availableDoctors = eligibleDoctors.filter(isAvailable);
+      const currentSerial = dayNumber(year, month, day);
+      const withMinGap = (minGap: number) => availableDoctors.filter(d => {
+        const last = lastShiftDay.get(d.id);
+        return last === undefined || currentSerial - last >= minGap;
+      });
+
+      let selectedDoc = pickBest(withMinGap(3));
+      if (!selectedDoc) selectedDoc = pickBest(withMinGap(2));
+      if (!selectedDoc) selectedDoc = pickBest(availableDoctors);
 
       assignments.push({ id: uuidv4(), day, doctorId: selectedDoc?.id ?? null, isManualOverride: false });
       if (selectedDoc) {
@@ -290,9 +376,12 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           weekdayShifts.set(selectedDoc.id, (weekdayShifts.get(selectedDoc.id) ?? 0) + 1);
         }
         totalShifts.set(selectedDoc.id, (totalShifts.get(selectedDoc.id) ?? 0) + 1);
-        lastAssignedId = selectedDoc.id;
-      } else {
-        lastAssignedId = null;
+        if (blockBucket === 'long3') {
+          long3Shifts.set(selectedDoc.id, (long3Shifts.get(selectedDoc.id) ?? 0) + 1);
+        } else if (blockBucket === 'extraLong') {
+          extraLongShifts.set(selectedDoc.id, (extraLongShifts.get(selectedDoc.id) ?? 0) + 1);
+        }
+        lastShiftDay.set(selectedDoc.id, currentSerial);
       }
     }
 

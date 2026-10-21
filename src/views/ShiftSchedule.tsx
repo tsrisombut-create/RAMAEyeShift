@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDataStore } from '../store/DataStore';
-import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, getDoctorInitial } from '../models';
+import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, getDoctorInitial, isDayBlackedOut } from '../models';
 import type { Doctor, ShiftSchedule } from '../models';
 import { BarChart3, Shuffle, Trash2, CalendarX, X, MessageSquare, Download, CheckCircle2, UserX, Check, AlertCircle, Copy, Lock } from 'lucide-react';
 
@@ -345,7 +345,7 @@ export default function ShiftScheduleView() {
 
     function blockReason(doc: Doctor): string | null {
        if (!isWeekdayHoliday && doc.offDays.includes(dow)) return "Regular day off";
-       if (doc.blackoutPeriods.some(b => day >= b.startDay && day <= b.endDay)) return "Blackout period";
+       if (doc.blackoutPeriods.some(b => isDayBlackedOut(b, schedule.year, schedule.month, day))) return "Blackout period";
        const prev = schedule.assignments.find(a => a.day === day - 1);
        const next = schedule.assignments.find(a => a.day === day + 1);
        if (prev?.doctorId === doc.id || next?.doctorId === doc.id) return "Consecutive shift";

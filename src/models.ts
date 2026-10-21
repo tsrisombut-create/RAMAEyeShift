@@ -21,8 +21,20 @@ export type ResidencyYear = typeof ResidencyYear[keyof typeof ResidencyYear];
 
 export interface BlackoutPeriod {
   id: string; // UUID
+  year?: number;  // calendar year; absent on legacy entries (treated as recurring every month)
+  month?: number; // 1-12; absent on legacy entries
   startDay: number;
   endDay: number;
+}
+
+// A blackout period only blocks the specific year/month it was created for.
+// Legacy entries saved before year/month existed have neither field and fall
+// back to the old "blocks this day-of-month every month" behavior.
+export function isDayBlackedOut(bp: BlackoutPeriod, year: number, month: number, day: number): boolean {
+  if (bp.year !== undefined && bp.month !== undefined) {
+    return bp.year === year && bp.month === month && day >= bp.startDay && day <= bp.endDay;
+  }
+  return day >= bp.startDay && day <= bp.endDay;
 }
 
 // Manually-entered historical cumulative counts used as the "prev" portion

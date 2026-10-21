@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { useDataStore } from '../store/DataStore';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, dayOfWeekShortname, getDoctorInitial, type Doctor } from '../models';
-import { BlackoutCalendar } from '../components/BlackoutCalendar';
+import { BlackoutCalendar, type BlackoutDate } from '../components/BlackoutCalendar';
 import { v4 as uuidv4 } from 'uuid';
 import { Moon, Edit2, Trash2, Plus, Search, UserX, X, Check, ChevronRight, ChevronLeft, Info, RotateCcw, CalendarOff, CalendarCheck, Save } from 'lucide-react';
 
@@ -28,7 +28,10 @@ export default function DoctorManagement() {
   const [name, setName] = useState('');
   const [residencyYear, setResidencyYear] = useState<ResidencyYear>(ResidencyYear.year1);
   const [offDays, setOffDays] = useState<Set<number>>(new Set());
-  const [blackoutDays, setBlackoutDays] = useState<number[]>([]);
+  const [blackoutDays, setBlackoutDays] = useState<BlackoutDate[]>([]);
+  // Blackout periods saved before year/month tracking existed — can't be shown
+  // on the calendar as a concrete date, but kept so editing other fields doesn't drop them.
+  const [legacyBlackoutPeriods, setLegacyBlackoutPeriods] = useState<Doctor['blackoutPeriods']>([]);
   const [hasBlackout, setHasBlackout] = useState(false);
   // Baseline historical counts (paper records) — used as "prev" in analytics
   const [baseWeekday, setBaseWeekday] = useState<string>('');
@@ -204,7 +207,12 @@ export default function DoctorManagement() {
       setName(doc.name);
       setResidencyYear(doc.residencyYear);
       setOffDays(new Set(doc.offDays));
-      setBlackoutDays(doc.blackoutPeriods.map(bp => bp.startDay));
+      setBlackoutDays(
+        doc.blackoutPeriods
+          .filter(bp => bp.year !== undefined && bp.month !== undefined)
+          .map(bp => ({ year: bp.year!, month: bp.month! - 1, day: bp.startDay }))
+      );
+      setLegacyBlackoutPeriods(doc.blackoutPeriods.filter(bp => bp.year === undefined || bp.month === undefined));
       setHasBlackout(doc.blackoutPeriods.length > 0);
       const b = doc.baselines || {};
       setBaseWeekday(b.weekdayPrev?.toString() ?? '');
@@ -218,6 +226,7 @@ export default function DoctorManagement() {
       setResidencyYear(ResidencyYear.year1);
       setOffDays(new Set([0, 6])); // Default Sun, Sat
       setBlackoutDays([]);
+      setLegacyBlackoutPeriods([]);
       setHasBlackout(false);
       setBaseWeekday(''); setBaseWeekend(''); setBaseWeekdayHol(''); setBaseLong3(''); setBaseExtraLong('');
     }
@@ -246,11 +255,16 @@ export default function DoctorManagement() {
       name,
       residencyYear,
       offDays: Array.from(offDays).sort(),
-      blackoutPeriods: hasBlackout ? blackoutDays.map(day => ({
-        id: uuidv4(),
-        startDay: day,
-        endDay: day,
-      })) : [],
+      blackoutPeriods: hasBlackout ? [
+        ...legacyBlackoutPeriods,
+        ...blackoutDays.map(d => ({
+          id: uuidv4(),
+          year: d.year,
+          month: d.month + 1,
+          startDay: d.day,
+          endDay: d.day,
+        })),
+      ] : [],
       ...(hasAnyBaseline ? { baselines } : {}),
     };
 
@@ -342,11 +356,13 @@ export default function DoctorManagement() {
         {doc.blackoutPeriods.length > 0 && (
           <div style={{ padding: '10px 16px', display: 'flex', overflowX: 'auto', gap: '6px', borderTop: '1px solid var(--border)' }}>
              {doc.blackoutPeriods.map((bp) => (
-               <div key={bp.id} style={{ 
-                 padding: '4px 10px', background: 'rgba(0,0,0,0.05)', borderRadius: '8px', 
-                 fontSize: '12px', fontWeight: '500', color: 'var(--text-muted)', whiteSpace: 'nowrap' 
+               <div key={bp.id} style={{
+                 padding: '4px 10px', background: 'rgba(0,0,0,0.05)', borderRadius: '8px',
+                 fontSize: '12px', fontWeight: '500', color: 'var(--text-muted)', whiteSpace: 'nowrap'
                }}>
-                 {bp.startDay} - {bp.endDay}
+                 {bp.year !== undefined && bp.month !== undefined
+                   ? new Date(bp.year, bp.month - 1, bp.startDay).toLocaleDateString('default', { month: 'short', day: 'numeric', year: 'numeric' })
+                   : `${bp.startDay} - ${bp.endDay}`}
                </div>
              ))}
           </div>
@@ -798,7 +814,7 @@ export default function DoctorManagement() {
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '10px' }}>
                       <button
-                        onClick={() => setBlackoutDays([])}
+                        onClick={() => { setBlackoutDays([]); setLegacyBlackoutPeriods([]); }}
                         style={{
                           display: 'flex', alignItems: 'center', gap: '6px',
                           background: 'rgba(231,76,60,0.08)', color: '#E74C3C',

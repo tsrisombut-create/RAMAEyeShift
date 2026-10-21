@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { ResidencyYear, type Doctor, type ShiftSchedule, type PublicHoliday } from '../models';
+import { ResidencyYear, isDayBlackedOut, type Doctor, type ShiftSchedule, type PublicHoliday } from '../models';
 import { v4 as uuidv4 } from 'uuid';
 import { db } from '../firebase';
 import { collection, doc, getDoc, getDocs, setDoc, deleteDoc, Timestamp, query, where } from 'firebase/firestore';
@@ -302,7 +302,7 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       // On weekday public holidays, offDays don't apply (everyone can work the special day)
       const isAvailable = (d: (typeof eligibleDoctors)[0]) =>
         (isWeekdayHoliday || !d.offDays.includes(dow)) &&
-        !d.blackoutPeriods.some(b => day >= b.startDay && day <= b.endDay);
+        !d.blackoutPeriods.some(b => isDayBlackedOut(b, year, month, day));
 
       // Is today part of a 3+ day consecutive weekend/holiday block?
       const blockLen = curBlockLens[day] ?? 0;

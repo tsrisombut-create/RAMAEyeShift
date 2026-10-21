@@ -45,6 +45,9 @@
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .day-header {
@@ -116,4 +119,36 @@
 
 .day-cell:not(.empty).off-day:hover {
   background: rgba(0, 0, 0, 0.1);
+}
+
+.selected-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.selected-date-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(255, 107, 107, 0.12);
+  color: #ff5252;
+  border: 1px solid rgba(255, 107, 107, 0.3);
+  border-radius: 999px;
+  padding: 4px 6px 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.selected-date-remove {
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
 }

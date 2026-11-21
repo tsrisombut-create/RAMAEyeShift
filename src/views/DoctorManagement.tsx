@@ -68,26 +68,27 @@ export default function DoctorManagement() {
       return Array.from(new Set(byYear.values()));
     };
     const currentMonthSchedules = dedupe(schedules.filter(s => s.month === selectedMonth && s.year === selectedYear));
-    // All schedules from months BEFORE the selected month — for auto-accumulation
-    const allPriorSchedules = dedupe(schedules.filter(s =>
-      s.year < selectedYear || (s.year === selectedYear && s.month < selectedMonth)
-    ));
-    // Group prior schedules by their own month/year so block detection works correctly per-month
+    // All schedules from months BEFORE the selected month — for auto-accumulation.
+    // Group by month FIRST, then dedupe within each month. Deduping the whole list at once
+    // kept only one schedule per R-year across all months, silently dropping every other prior month.
     const priorByMonth = new Map<string, typeof schedules>();
-    allPriorSchedules.forEach(s => {
-      const key = `${s.year}-${s.month}`;
-      if (!priorByMonth.has(key)) priorByMonth.set(key, []);
-      priorByMonth.get(key)!.push(s);
-    });
+    schedules
+      .filter(s => s.year < selectedYear || (s.year === selectedYear && s.month < selectedMonth))
+      .forEach(s => {
+        const key = `${s.year}-${s.month}`;
+        if (!priorByMonth.has(key)) priorByMonth.set(key, []);
+        priorByMonth.get(key)!.push(s);
+      });
+    priorByMonth.forEach((scheds, key) => priorByMonth.set(key, dedupe(scheds)));
 
     const isHolidayOnly = (d: number, m: number, y: number) =>
       holidays.some(h => { const hd = new Date(h.date); return hd.getDate() === d && hd.getMonth() === m - 1 && hd.getFullYear() === y; });
 
     const getDayType = (d: number, m: number, y: number) => {
-      const dt = new Date(y, m - 1, d);
+      const dt = new Date(y, m - 1, d); // normalises out-of-range days into the neighbouring month
       const dow = dt.getDay();
       const isWeekend = dow === 0 || dow === 6;
-      const isHoliday = isHolidayOnly(d, m, y);
+      const isHoliday = isHolidayOnly(dt.getDate(), dt.getMonth() + 1, dt.getFullYear());
       return { isWeekend, isHoliday, isSpecial: isWeekend || isHoliday };
     };
 
@@ -99,29 +100,29 @@ export default function DoctorManagement() {
 
         // Compute holiday-related counts for a given month/year and its schedules
         const computeHolidayCounts = (m: number, y: number, scheds: typeof schedules) => {
-          const dIM = new Date(y, m, 0).getDate();
-          const assigned = new Set<number>();
-          scheds.forEach(s => { s.assignments.filter(a => a.doctorId === doc.id).forEach(a => assigned.add(a.day)); });
+          // Length of the run of consecutive days off containing `day`. getDayType uses
+          // new Date(), so day 0 / day 32 roll into the neighbouring month and a long
+          // weekend that crosses a month boundary is measured at its real length.
+          const blockLength = (day: number) => {
+            let len = 1;
+            for (let d = day - 1; getDayType(d, m, y).isSpecial; d--) len++;
+            for (let d = day + 1; getDayType(d, m, y).isSpecial; d++) len++;
+            return len;
+          };
 
-          const dTypes = Array.from({ length: dIM }, (_, i) => getDayType(i + 1, m, y));
-          const bks: { start: number, end: number, length: number }[] = [];
-          let blkStart = -1;
-          dTypes.forEach((type, idx) => {
-            if (type.isSpecial) { if (blkStart === -1) blkStart = idx + 1; }
-            else { if (blkStart !== -1) { bks.push({ start: blkStart, end: idx, length: idx - blkStart + 1 }); blkStart = -1; } }
-          });
-          if (blkStart !== -1) bks.push({ start: blkStart, end: dIM, length: dIM - blkStart + 1 });
+          // One entry per shift, and every column is derived from this same list so they add up.
+          const myDays = scheds.flatMap(s => s.assignments.filter(a => a.doctorId === doc.id).map(a => a.day));
 
-          let wkend = 0, wkdayHol = 0, long3 = 0, longExtra = 0, totalForMonth = 0;
-          scheds.forEach(s => { totalForMonth += s.assignments.filter(a => a.doctorId === doc.id).length; });
-          assigned.forEach(day => {
-            const type = dTypes[day - 1];
+          let wkend = 0, wkdayHol = 0, long3 = 0, longExtra = 0, wkday = 0;
+          myDays.forEach(day => {
+            const type = getDayType(day, m, y);
+            if (!type.isSpecial) { wkday++; return; }
             if (type.isWeekend) wkend++;
-            if (type.isHoliday && !type.isWeekend) wkdayHol++;
-            const block = bks.find(b => day >= b.start && day <= b.end);
-            if (block) { if (block.length === 3) long3++; else if (block.length > 3) longExtra++; }
+            else wkdayHol++;
+            const len = blockLength(day);
+            if (len === 3) long3++;
+            else if (len > 3) longExtra++;
           });
-          const wkday = Math.max(0, totalForMonth - wkend - wkdayHol);
           return { wkend, wkdayHol, long3, longExtra, wkday };
         };
 

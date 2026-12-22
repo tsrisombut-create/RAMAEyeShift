@@ -109,6 +109,36 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     deleteDoc(doc(db, "doctors", id)).catch(err =>
       console.error("Error deleting doctor:", err)
     );
+
+    // Unassign the deleted doctor from today onward. Otherwise those shifts keep
+    // pointing at an ID that no longer resolves: the UI shows "No Doctor", the
+    // exported text silently drops the day, and nobody gets re-assigned to it.
+    // Past shifts are left intact as history.
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const changed: ShiftSchedule[] = [];
+    const nextSchedules = schedules.map(s => {
+      let touched = false;
+      const assignments = s.assignments.map(a => {
+        if (a.doctorId !== id) return a;
+        if (new Date(s.year, s.month - 1, a.day).getTime() < today) return a;
+        touched = true;
+        return { ...a, doctorId: null, isManualOverride: false };
+      });
+      if (!touched) return s;
+      const updated = { ...s, assignments };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length > 0) {
+      setSchedules(nextSchedules);
+      changed.forEach(s => {
+        setDoc(doc(db, "schedules", s.id), {
+          ...s,
+          createdAt: Timestamp.fromDate(s.createdAt),
+        }).catch(err => console.error("Error clearing deleted doctor's shifts:", err));
+      });
+    }
   };
 
   const addHoliday = (holiday: PublicHoliday) => {
@@ -170,7 +200,8 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     workingSchedules: ShiftSchedule[]
   ): ShiftSchedule => {
     const daysInMonth = new Date(year, month, 0).getDate();
-    const eligibleDoctors = doctors.filter(d => d.residencyYear === ry);
+    // Toggled-off doctors stay in the database but are left out of the pool.
+    const eligibleDoctors = doctors.filter(d => d.residencyYear === ry && !d.inactive);
     const ryKey = String(ry);
     const dayNumber = (y: number, m: number, d: number) => Math.round(new Date(y, m - 1, d).getTime() / 86400000);
 

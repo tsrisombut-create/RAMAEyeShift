@@ -344,6 +344,7 @@ export default function ShiftScheduleView() {
       });
 
     function blockReason(doc: Doctor): string | null {
+       if (doc.inactive) return "Toggled off";
        if (!isWeekdayHoliday && doc.offDays.includes(dow)) return "Regular day off";
        if (doc.blackoutPeriods.some(b => isDayBlackedOut(b, schedule.year, schedule.month, day))) return "Blackout period";
        const prev = schedule.assignments.find(a => a.day === day - 1);
@@ -402,7 +403,7 @@ export default function ShiftScheduleView() {
                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     {currentDoc ? (
                       <span style={{ fontSize: '14px', fontWeight: '600', color: residencyYearBadgeColor(currentDoc.residencyYear), background: `${residencyYearBadgeColor(currentDoc.residencyYear)}1A`, padding: '4px 10px', borderRadius: '8px' }}>{currentDoc.name}</span>
-                    ) : <span style={{ fontSize: '14px', color: '#E74C3C', fontWeight: '600' }}>No Doctor</span>}
+                    ) : <span style={{ fontSize: '14px', color: '#E74C3C', fontWeight: '600' }}>{currentAssignment?.doctorId ? 'Deleted doctor' : 'No Doctor'}</span>}
                     <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>swap with...</span>
                  </div>
                </div>

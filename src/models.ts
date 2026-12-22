@@ -54,6 +54,9 @@ export interface Doctor {
   offDays: number[]; // DayOfWeek raw values
   blackoutPeriods: BlackoutPeriod[];
   baselines?: DoctorBaselines;
+  // Toggled off: kept in the database, but left out of the auto-scheduler pool.
+  // Absent/false = active.
+  inactive?: boolean;
 }
 
 export interface ShiftAssignment {

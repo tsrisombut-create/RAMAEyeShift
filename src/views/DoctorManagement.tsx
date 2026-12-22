@@ -5,7 +5,7 @@ import { useDataStore } from '../store/DataStore';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, dayOfWeekShortname, getDoctorInitial, type Doctor } from '../models';
 import { BlackoutCalendar, type BlackoutDate } from '../components/BlackoutCalendar';
 import { v4 as uuidv4 } from 'uuid';
-import { Moon, Edit2, Trash2, Plus, Search, UserX, X, Check, ChevronRight, ChevronLeft, Info, RotateCcw, CalendarOff, CalendarCheck, Save } from 'lucide-react';
+import { Moon, Edit2, Trash2, Plus, Search, UserX, X, Check, ChevronRight, ChevronLeft, Info, RotateCcw, CalendarOff, CalendarCheck, Save, Power } from 'lucide-react';
 
 export default function DoctorManagement() {
   const { doctors, deleteDoctor, addDoctor, updateDoctor, schedules, holidays, saveWorkloadSnapshots } = useDataStore();
@@ -266,6 +266,7 @@ export default function DoctorManagement() {
           endDay: d.day,
         })),
       ] : [],
+      inactive: editingDoc?.inactive ?? false,
       ...(hasAnyBaseline ? { baselines } : {}),
     };
 
@@ -287,9 +288,10 @@ export default function DoctorManagement() {
   const renderCard = (doc: Doctor) => {
     const shiftCount = shiftCountForLatest(doc.id);
     return (
-      <div key={doc.id} className="card-premium" style={{ 
+      <div key={doc.id} className="card-premium" style={{
         marginBottom: '12px', display: 'flex', flexDirection: 'column',
-        cursor: 'pointer', overflow: 'hidden'
+        cursor: 'pointer', overflow: 'hidden',
+        opacity: doc.inactive ? 0.55 : 1, transition: 'opacity 0.2s'
       }} onClick={() => { setEditingDoc(doc); handleOpenModal(doc); }}>
         
         {/* Top Row: Avatar, Info, Actions */}
@@ -316,10 +318,28 @@ export default function DoctorManagement() {
               <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                 <Moon size={12} fill="currentColor" /> Off: {doc.offDays.map(dayOfWeekShortname).join(', ')}
               </span>
+              {doc.inactive && (
+                <span style={{
+                  background: 'rgba(0,0,0,0.08)', color: 'var(--text-muted)', padding: '2px 7px',
+                  borderRadius: '6px', fontSize: '11px', fontWeight: '600', whiteSpace: 'nowrap'
+                }}>
+                  Not in pool
+                </span>
+              )}
             </div>
           </div>
           
           <div style={{ display: 'flex', gap: '8px', marginLeft: '8px' }}>
+            <button
+              title={doc.inactive ? 'Turn on (add back to shift pool)' : 'Turn off (remove from shift pool)'}
+              onClick={(e) => { e.stopPropagation(); updateDoctor({ ...doc, inactive: !doc.inactive }); }}
+              style={{
+                width: '32px', height: '32px', borderRadius: '8px',
+                background: doc.inactive ? 'rgba(0,0,0,0.05)' : 'rgba(39,174,96,0.15)',
+                border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center'
+              }}>
+              <Power size={14} color={doc.inactive ? 'var(--text-muted)' : '#27AE60'} strokeWidth={2.5} />
+            </button>
             <button onClick={(e) => { e.stopPropagation(); handleOpenModal(doc); }} style={{ 
               width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(0,0,0,0.05)', 
               border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' 

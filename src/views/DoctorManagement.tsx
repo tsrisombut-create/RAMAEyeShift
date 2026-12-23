@@ -802,7 +802,13 @@ export default function DoctorManagement() {
                 {/* Toggle */}
                 <div style={{ display: 'flex', background: 'rgba(0,0,0,0.05)', borderRadius: '12px', padding: '4px', gap: '4px', marginBottom: '16px' }}>
                   <button
-                    onClick={() => setHasBlackout(false)}
+                    onClick={() => {
+                      // Switching to "No Blackout" wipes every selected date, so
+                      // flipping back to "Has Blackout" starts from an empty calendar.
+                      setHasBlackout(false);
+                      setBlackoutDays([]);
+                      setLegacyBlackoutPeriods([]);
+                    }}
                     style={{
                       flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px',
                       padding: '10px', borderRadius: '9px', border: 'none', cursor: 'pointer', fontSize: '13px', fontWeight: '600',

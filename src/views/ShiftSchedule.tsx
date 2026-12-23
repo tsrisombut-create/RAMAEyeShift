@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useDataStore } from '../store/DataStore';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, getDoctorInitial, isDayBlackedOut } from '../models';
 import type { Doctor, ShiftSchedule } from '../models';
-import { BarChart3, Shuffle, Trash2, CalendarX, X, MessageSquare, Download, CheckCircle2, UserX, Check, AlertCircle, Copy, Lock } from 'lucide-react';
+import { BarChart3, Shuffle, Trash2, CalendarX, X, MessageSquare, Download, CheckCircle2, UserX, Check, AlertCircle, Copy, Lock, ChevronLeft, ChevronRight } from 'lucide-react';
 
 const ADMIN_PASSWORD = "fuckshit";
 
@@ -68,7 +68,16 @@ export default function ShiftScheduleView() {
     currentSchedules.some(s => s.selectedYears.includes(ry))
   );
 
+  // Once the first 3 days of a month have passed (i.e. from day 4 on), that
+  // month's existing schedules are locked: no regenerating or deleting, since
+  // shifts have already been worked. Single-day swaps are still allowed.
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const isMonthLocked = todayMidnight >= new Date(selectedYear, selectedMonth - 1, 4);
+  const isRegenerateLocked = isMonthLocked && hasConflict;
+
   const handleGenerateClick = () => {
+    if (isRegenerateLocked) return;
     if (hasConflict) {
       setShowGenerateConfirm(true);
     } else {
@@ -77,6 +86,7 @@ export default function ShiftScheduleView() {
   };
 
   const executeGenerate = () => {
+    if (isRegenerateLocked) return;
     setIsGenerating(true);
     setShowGenerateConfirm(false);
     setTimeout(() => {
@@ -103,6 +113,13 @@ export default function ShiftScheduleView() {
     navigator.clipboard.writeText(msg);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  // Step the selected month by ±1, rolling over the year (Dec → Jan next year, Jan → Dec previous year)
+  const shiftMonth = (delta: 1 | -1) => {
+    const dt = new Date(selectedYear, selectedMonth - 1 + delta, 1);
+    setSelectedMonth(dt.getMonth() + 1);
+    setSelectedYear(dt.getFullYear());
   };
 
   const toggleYear = (ry: ResidencyYear) => {
@@ -232,23 +249,28 @@ export default function ShiftScheduleView() {
             <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{monthSchedules.length} Year Groups</div>
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-             <button
+             {isMonthLocked && (
+               <span title="More than 3 days into this month: schedules can't be regenerated or deleted. Use Swap to change single days." style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.05)', borderRadius: '6px', padding: '3px 8px' }}>
+                 <Lock size={10} /> Locked
+               </span>
+             )}
+             {!isMonthLocked && <button
                onClick={(e) => { e.stopPropagation(); requirePassword('Delete All Schedules', () => setDeleteTarget('all')); }}
                style={{ display: 'flex', alignItems: 'center', gap: '5px', background: 'rgba(231,76,60,0.08)', color: '#E74C3C', border: '1px solid rgba(231,76,60,0.25)', borderRadius: '6px', padding: '3px 8px', cursor: 'pointer', fontSize: '11px', fontWeight: '700' }}
              >
                <Trash2 size={10} /> All
-             </button>
+             </button>}
              {yearGroups.map(g => (
                <div key={g.year} style={{ display: 'flex', alignItems: 'center', background: residencyYearBadgeColor(g.year), borderRadius: '6px', overflow: 'hidden' }}>
                  <span style={{ fontSize: '11px', fontWeight: 'bold', color: 'white', padding: '3px 8px' }}>
                    {residencyYearShortName(g.year)}
                  </span>
-                 <button
+                 {!isMonthLocked && <button
                    onClick={(e) => { e.stopPropagation(); requirePassword(`Delete ${residencyYearShortName(g.year)} Schedule`, () => setDeleteTarget(g.year)); }}
                    style={{ background: 'rgba(0,0,0,0.1)', border: 'none', borderLeft: '1px solid rgba(255,255,255,0.2)', padding: '3px 6px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
                  >
                    <Trash2 size={10} color="white" />
-                 </button>
+                 </button>}
                </div>
              ))}
           </div>
@@ -810,6 +832,9 @@ export default function ShiftScheduleView() {
 
       {/* Month/Year Pickers */}
       <div style={{ display: 'flex', gap: '10px', marginBottom: '16px' }}>
+        <button onClick={() => shiftMonth(-1)} title="Previous month" aria-label="Previous month" style={{ width: '40px', borderRadius: '10px', border: '1.5px solid var(--border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <ChevronLeft size={18} />
+        </button>
         <select value={selectedMonth} onChange={e => setSelectedMonth(Number(e.target.value))} style={{ padding: '9px 14px', borderRadius: '10px', border: '1.5px solid #2E5BFF', background: 'transparent', color: '#2E5BFF', fontSize: '15px', fontWeight: '500', outline: 'none' }}>
           {engMonths.map((m, i) => <option key={i} value={i + 1}>{m}</option>)}
         </select>
@@ -818,8 +843,11 @@ export default function ShiftScheduleView() {
           onChange={e => setSelectedYear(Number(e.target.value))} 
           style={{ padding: '9px 14px', borderRadius: '10px', border: '1.5px solid var(--border)', background: 'transparent', fontSize: '15px', fontWeight: '500', outline: 'none', color: 'var(--text-main)' }}
         >
-          {Array.from({ length: 20 }, (_, i) => new Date().getFullYear() + i - 5).map(y => <option key={y} value={y}>{y}</option>)}
+          {Array.from(new Set([...Array.from({ length: 20 }, (_, i) => new Date().getFullYear() + i - 5), selectedYear])).sort((a, b) => a - b).map(y => <option key={y} value={y}>{y}</option>)}
         </select>
+        <button onClick={() => shiftMonth(1)} title="Next month" aria-label="Next month" style={{ width: '40px', borderRadius: '10px', border: '1.5px solid var(--border)', background: 'transparent', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <ChevronRight size={18} />
+        </button>
       </div>
 
       {/* Residency Filter + New Set */}
@@ -838,11 +866,16 @@ export default function ShiftScheduleView() {
             )
           })}
           <div style={{ flex: 1 }} />
-          <button onClick={() => requirePassword('Create New Schedule', handleGenerateClick)} disabled={isGenerating || selectedYears.size === 0} style={{ background: '#2E5BFF', color: 'white', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: 'bold', fontSize: '14px', cursor: isGenerating || selectedYears.size === 0 ? 'default' : 'pointer', opacity: isGenerating || selectedYears.size === 0 ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <Shuffle size={16} />
-            {isGenerating ? 'Generating...' : 'New Set'}
+          <button onClick={() => requirePassword('Create New Schedule', handleGenerateClick)} disabled={isGenerating || selectedYears.size === 0 || isRegenerateLocked} style={{ background: isRegenerateLocked ? '#95A5A6' : '#2E5BFF', color: 'white', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: 'bold', fontSize: '14px', cursor: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 'not-allowed' : 'pointer', opacity: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+            {isRegenerateLocked ? <Lock size={16} /> : <Shuffle size={16} />}
+            {isGenerating ? 'Generating...' : isRegenerateLocked ? 'Locked' : 'New Set'}
           </button>
         </div>
+        {isRegenerateLocked && (
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Lock size={12} /> More than 3 days of {engMonths[selectedMonth - 1]} {selectedYear} have passed, so existing schedules can't be regenerated. Use Swap to change individual days.
+          </p>
+        )}
       </div>
 
       {/* Line String + Export CSV */}

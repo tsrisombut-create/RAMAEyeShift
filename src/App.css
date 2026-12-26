@@ -340,3 +340,74 @@ body {
   }
 }
 
+
+/* ─── Update-available pill (src/components/UpdateBanner.tsx) ─── */
+.update-banner {
+  position: fixed;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: #1f2937;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  animation: update-banner-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+/* Phones: sit just above the floating bottom nav (62px tall, 10px up) */
+@media (max-width: 768px) {
+  .update-banner {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 10px + 62px + 10px);
+  }
+}
+.dark-theme .update-banner {
+  background: #f3f4f6;
+  color: #111827;
+}
+.update-banner-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #2E5BFF;
+  color: #fff;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.update-banner-action:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+.update-banner-close {
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  border: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.update-banner-close:hover {
+  opacity: 1;
+}
+.update-banner-spin {
+  animation: update-banner-spin 0.8s linear infinite;
+}
+@keyframes update-banner-in {
+  from { opacity: 0; transform: translate(-50%, 16px); }
+  to   { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes update-banner-spin {
+  to { transform: rotate(360deg); }
+}

@@ -8,6 +8,7 @@ import ShiftSchedule from './views/ShiftSchedule';
 import DoctorManagement from './views/DoctorManagement';
 import PublicHoliday from './views/PublicHoliday';
 import Support from './views/Support';
+import UpdateBanner from './components/UpdateBanner';
 
 const AppLayout = () => {
   const [theme, setTheme] = useState(localStorage.getItem('theme') || 'light');
@@ -27,6 +28,7 @@ const AppLayout = () => {
 
   return (
     <div className="layout-container">
+      <UpdateBanner />
       {/* Mobile-only top header */}
       <header className="mobile-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>

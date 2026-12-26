@@ -49,8 +49,15 @@ try {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const holidays = parseIcs(await res.text());
   if (holidays.length === 0) throw new Error('no public holidays found in feed');
-  writeFileSync(OUT, JSON.stringify({ source: 'google-calendar-ics', fetchedAt: new Date().toISOString(), holidays }, null, 2) + '\n');
-  console.log(`thai-holidays: wrote ${holidays.length} days (${holidays[0].date} … ${holidays.at(-1).date})`);
+  // Only rewrite when the list itself changed, so builds don't leave a
+  // timestamp-only diff in git. fetchedAt = when the list last changed.
+  const previous = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')).holidays : null;
+  if (JSON.stringify(previous) === JSON.stringify(holidays)) {
+    console.log(`thai-holidays: unchanged (${holidays.length} days)`);
+  } else {
+    writeFileSync(OUT, JSON.stringify({ source: 'google-calendar-ics', fetchedAt: new Date().toISOString(), holidays }, null, 2) + '\n');
+    console.log(`thai-holidays: wrote ${holidays.length} days (${holidays[0].date} … ${holidays.at(-1).date})`);
+  }
 } catch (err) {
   const kept = existsSync(OUT) ? JSON.parse(readFileSync(OUT, 'utf8')).holidays?.length ?? 0 : 0;
   console.warn(`thai-holidays: download failed (${err.message}); keeping existing file (${kept} days)`);

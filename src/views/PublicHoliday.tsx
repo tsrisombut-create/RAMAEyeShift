@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useDataStore } from '../store/DataStore';
 import { v4 as uuidv4 } from 'uuid';
 import type { PublicHoliday } from '../models';
-import { Calendar, Trash2, CalendarOff } from 'lucide-react';
+import { Calendar, Trash2, CalendarOff, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export default function PublicHolidayView() {
   const { holidays, addHoliday, addHolidays, deleteHoliday } = useDataStore();
@@ -17,7 +17,8 @@ export default function PublicHolidayView() {
   // the Firebase browser key); falls back to the snapshot bundled at build time
   // (public/thai-holidays.json, refreshed on every deploy). Only official days
   // off (วันหยุดนักขัตฤกษ์, incl. substitution days) are imported, not observances.
-  const [importYear, setImportYear] = useState(() => new Date().getFullYear() + 1);
+  // One year drives the whole page: the list, the count, and what Import fetches.
+  const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
   const [importState, setImportState] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
 
   const fetchThaiHolidays = async (year: number): Promise<{ items: { date: string; name: string }[]; source: string }> => {
@@ -56,20 +57,20 @@ export default function PublicHolidayView() {
   const handleImport = async () => {
     setImportState({ busy: true, message: null });
     try {
-      const { items, source } = await fetchThaiHolidays(importYear);
+      const { items, source } = await fetchThaiHolidays(viewYear);
       const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       const existing = new Set(holidays.map(h => ymd(new Date(h.date))));
       const toAdd = items.filter(h => !existing.has(h.date));
       if (items.length === 0) {
-        setImportState({ busy: false, message: `No official holidays found for ${importYear} (${source}).` });
+        setImportState({ busy: false, message: `No official holidays found for ${viewYear} (${source}).` });
         return;
       }
       if (toAdd.length === 0) {
-        setImportState({ busy: false, message: `All ${items.length} official ${importYear} holidays are already in the list (${source}).` });
+        setImportState({ busy: false, message: `All ${items.length} official ${viewYear} holidays are already in the list (${source}).` });
         return;
       }
       const preview = toAdd.map(h => `• ${h.date}  ${h.name}`).join('\n');
-      if (!window.confirm(`Add ${toAdd.length} official Thai holidays for ${importYear}?\nSource: ${source}\n\n${preview}\n\nExisting holidays are kept; dates already in the list are skipped.`)) {
+      if (!window.confirm(`Add ${toAdd.length} official Thai holidays for ${viewYear}?\nSource: ${source}\n\n${preview}\n\nExisting holidays are kept; dates already in the list are skipped.`)) {
         setImportState({ busy: false, message: null });
         return;
       }
@@ -77,7 +78,7 @@ export default function PublicHolidayView() {
         const [y, m, d] = h.date.split('-').map(Number);
         return { id: uuidv4(), date: new Date(y, m - 1, d), name: h.name };
       }));
-      setImportState({ busy: false, message: `Added ${toAdd.length} holidays for ${importYear} (${source}).` });
+      setImportState({ busy: false, message: `Added ${toAdd.length} holidays for ${viewYear} (${source}).` });
     } catch (err) {
       console.error('Holiday import failed:', err);
       setImportState({ busy: false, message: 'Could not load holidays. Check your connection and try again.' });
@@ -92,13 +93,20 @@ export default function PublicHolidayView() {
       date: new Date(Number(y), Number(m) - 1, Number(d)),
       name: holidayName
     });
+    setViewYear(Number(y)); // show the year the holiday was added to
     setHolidayName('');
+  };
+
+  const yearNavBtn: React.CSSProperties = {
+    width: '28px', height: '28px', borderRadius: '8px', border: 'none', background: 'rgba(0,0,0,0.06)',
+    color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
   };
 
   const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-  // Group holidays by month
-  const groupedHolidays = holidays.reduce((acc, h) => {
+  // Only the selected year, grouped by month
+  const yearHolidays = holidays.filter(h => new Date(h.date).getFullYear() === viewYear);
+  const groupedHolidays = yearHolidays.reduce((acc, h) => {
     const d = new Date(h.date);
     const key = `${d.getFullYear()}-${d.getMonth()}`;
     if (!acc[key]) acc[key] = { month: d.getMonth(), year: d.getFullYear(), items: [] };
@@ -117,7 +125,7 @@ export default function PublicHolidayView() {
       {/* Header */}
       <div style={{ marginBottom: '24px' }}>
         <h1 style={{ fontSize: '28px', fontWeight: 'bold', margin: '0 0 4px' }}>Public Holidays</h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>Add special holidays or sync default</p>
+        <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: 0 }}>Import official Thai holidays or add special days</p>
       </div>
 
       {/* Summary Card */}
@@ -129,22 +137,24 @@ export default function PublicHolidayView() {
            <Calendar color="#E74C3C" size={28} />
         </div>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: '20px', fontWeight: 'bold', color: 'var(--text-main)' }}>{holidays.length} holidays</div>
-          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>this year</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '2px' }}>
+            <button onClick={() => { setViewYear(y => y - 1); setImportState({ busy: false, message: null }); }} disabled={importState.busy} aria-label="Previous year" style={yearNavBtn}>
+              <ChevronLeft size={18} />
+            </button>
+            <span style={{ fontSize: '20px', fontWeight: 'bold', color: 'var(--text-main)', minWidth: '52px', textAlign: 'center' }}>{viewYear}</span>
+            <button onClick={() => { setViewYear(y => y + 1); setImportState({ busy: false, message: null }); }} disabled={importState.busy} aria-label="Next year" style={yearNavBtn}>
+              <ChevronRight size={18} />
+            </button>
+          </div>
+          <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{yearHolidays.length} holidays</div>
         </div>
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-          <select value={importYear} onChange={e => setImportYear(Number(e.target.value))} disabled={importState.busy} style={{
-            padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-card)',
-            color: 'var(--text-main)', fontSize: '13px', outline: 'none'
-          }}>
-            {Array.from({ length: 4 }, (_, i) => new Date().getFullYear() - 1 + i).map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
           <button onClick={handleImport} disabled={importState.busy} style={{
             background: '#2E5BFF', color: 'white', padding: '7px 12px', borderRadius: '8px',
             fontWeight: '500', fontSize: '13px', border: 'none', cursor: importState.busy ? 'default' : 'pointer',
             opacity: importState.busy ? 0.6 : 1, whiteSpace: 'nowrap'
           }}>
-            {importState.busy ? 'Loading…' : 'Import Thai holidays'}
+            {importState.busy ? 'Loading…' : `Import ${viewYear}`}
           </button>
         </div>
       </div>
@@ -199,7 +209,8 @@ export default function PublicHolidayView() {
             <div style={{ display: 'flex', justifyContent: 'center', opacity: 0.5, marginBottom: '12px' }}>
                <CalendarOff size={40} color="var(--text-muted)" strokeWidth={1.5} />
             </div>
-            <div style={{ fontSize: '15px', color: 'var(--text-muted)' }}>No Holidays loaded</div>
+            <div style={{ fontSize: '15px', color: 'var(--text-muted)' }}>No holidays for {viewYear}</div>
+            <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '4px' }}>Press "Import {viewYear}" to load the official Thai holidays.</div>
           </div>
         ) : (
           sortedGroups.map(group => {

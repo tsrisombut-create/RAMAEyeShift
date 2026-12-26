@@ -5,38 +5,83 @@ import type { PublicHoliday } from '../models';
 import { Calendar, Trash2, CalendarOff } from 'lucide-react';
 
 export default function PublicHolidayView() {
-  const { holidays, addHoliday, deleteHoliday, setHolidays } = useDataStore();
+  const { holidays, addHoliday, addHolidays, deleteHoliday } = useDataStore();
   const [selectedDate, setSelectedDate] = useState(() => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   });
   const [holidayName, setHolidayName] = useState('');
 
-  const loadDefaults = () => {
-    // Exact mapping from SwiftUI loadDefaults
-    const defaults: [number, number, string][] = [
-      [1, 1, "วันขึ้นปีใหม่"], [2, 5, "วันตรุษจีน"], [2, 12, "วันมาฆบูชา"],
-      [4, 6, "วันจักรี"], [4, 13, "วันสงกรานต์"], [4, 14, "วันสงกรานต์"], [4, 15, "วันสงกรานต์"],
-      [5, 1, "วันแรงงาน"], [5, 4, "วันฉัตรมงคล"], [6, 3, "วันเฉลิมพระชนมพรรษา"],
-      [7, 28, "วันเฉลิมพระชนมพรรษา ร.10"], [8, 12, "วันแม่แห่งชาติ"],
-      [10, 13, "วันสวรรคต ร.9"], [10, 23, "วันปิยมหาราช"],
-      [12, 5, "วันพ่อแห่งชาติ"], [12, 10, "วันรัฐธรรมนูญ"], [12, 31, "วันสิ้นปี"]
-    ];
+  // ─── Import official Thai holidays from Google ──────────────────────────────
+  // Tries the live Google Calendar API first (needs the Calendar API allowed on
+  // the Firebase browser key); falls back to the snapshot bundled at build time
+  // (public/thai-holidays.json, refreshed on every deploy). Only official days
+  // off (วันหยุดนักขัตฤกษ์, incl. substitution days) are imported, not observances.
+  const [importYear, setImportYear] = useState(() => new Date().getFullYear() + 1);
+  const [importState, setImportState] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
 
-    setHolidays(prev => {
-      // 1. Remove existing 2026 holidays first to avoid duplicates
-      const filtered = prev.filter(h => new Date(h.date).getFullYear() !== 2026);
-      
-      // 2. Generate new default objects
-      const newItems: PublicHoliday[] = defaults.map(([m, d, name]) => ({
-        id: uuidv4(),
-        date: new Date(2026, m - 1, d),
-        name
+  const fetchThaiHolidays = async (year: number): Promise<{ items: { date: string; name: string }[]; source: string }> => {
+    const calId = encodeURIComponent('th.th#holiday@group.v.calendar.google.com');
+    const key = import.meta.env.VITE_FIREBASE_API_KEY;
+    try {
+      const url = `https://www.googleapis.com/calendar/v3/calendars/${calId}/events?key=${key}` +
+        `&timeMin=${year}-01-01T00:00:00Z&timeMax=${year + 1}-01-01T00:00:00Z&singleEvents=true&maxResults=250` +
+        `&fields=items(summary,description,start,end)`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json() as { items?: { summary?: string; description?: string; start?: { date?: string }; end?: { date?: string } }[] };
+      const items: { date: string; name: string }[] = [];
+      (data.items ?? []).forEach(ev => {
+        if (!ev.start?.date || !(ev.description ?? '').startsWith('วันหยุดนักขัตฤกษ์')) return;
+        const name = (ev.summary ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+        // All-day events: end date is exclusive. Expand multi-day events into single days.
+        const startMs = Date.parse(ev.start.date + 'T00:00:00Z');
+        const endMs = ev.end?.date ? Date.parse(ev.end.date + 'T00:00:00Z') : startMs + 86400000;
+        for (let t = startMs; t < Math.max(endMs, startMs + 86400000); t += 86400000) {
+          items.push({ date: new Date(t).toISOString().slice(0, 10), name });
+        }
+      });
+      return { items, source: 'Google Calendar (live)' };
+    } catch (err) {
+      console.warn('Live Google Calendar unavailable, using bundled snapshot:', err);
+      const res = await fetch(`${import.meta.env.BASE_URL}thai-holidays.json`);
+      const data = await res.json() as { fetchedAt: string; holidays: { date: string; name: string }[] };
+      return {
+        items: data.holidays.filter(h => h.date.startsWith(`${year}-`)),
+        source: `Google Calendar snapshot from ${new Date(data.fetchedAt).toLocaleDateString()}`,
+      };
+    }
+  };
+
+  const handleImport = async () => {
+    setImportState({ busy: true, message: null });
+    try {
+      const { items, source } = await fetchThaiHolidays(importYear);
+      const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const existing = new Set(holidays.map(h => ymd(new Date(h.date))));
+      const toAdd = items.filter(h => !existing.has(h.date));
+      if (items.length === 0) {
+        setImportState({ busy: false, message: `No official holidays found for ${importYear} (${source}).` });
+        return;
+      }
+      if (toAdd.length === 0) {
+        setImportState({ busy: false, message: `All ${items.length} official ${importYear} holidays are already in the list (${source}).` });
+        return;
+      }
+      const preview = toAdd.map(h => `• ${h.date}  ${h.name}`).join('\n');
+      if (!window.confirm(`Add ${toAdd.length} official Thai holidays for ${importYear}?\nSource: ${source}\n\n${preview}\n\nExisting holidays are kept; dates already in the list are skipped.`)) {
+        setImportState({ busy: false, message: null });
+        return;
+      }
+      addHolidays(toAdd.map(h => {
+        const [y, m, d] = h.date.split('-').map(Number);
+        return { id: uuidv4(), date: new Date(y, m - 1, d), name: h.name };
       }));
-
-      // 3. Return combined list in a single state update
-      return [...filtered, ...newItems];
-    });
+      setImportState({ busy: false, message: `Added ${toAdd.length} holidays for ${importYear} (${source}).` });
+    } catch (err) {
+      console.error('Holiday import failed:', err);
+      setImportState({ busy: false, message: 'Could not load holidays. Check your connection and try again.' });
+    }
   };
 
   const handleAddHoliday = () => {
@@ -87,15 +132,28 @@ export default function PublicHolidayView() {
           <div style={{ fontSize: '20px', fontWeight: 'bold', color: 'var(--text-main)' }}>{holidays.length} holidays</div>
           <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>this year</div>
         </div>
-        <button onClick={() => {
-          if (window.confirm("This will replace all 2026 holidays. Are you sure?")) loadDefaults();
-        }} style={{
-          background: '#2E5BFF', color: 'white', padding: '7px 12px', borderRadius: '8px',
-          fontWeight: '500', fontSize: '13px', border: 'none', cursor: 'pointer'
-        }}>
-          Load Defaults
-        </button>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          <select value={importYear} onChange={e => setImportYear(Number(e.target.value))} disabled={importState.busy} style={{
+            padding: '6px 8px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg-card)',
+            color: 'var(--text-main)', fontSize: '13px', outline: 'none'
+          }}>
+            {Array.from({ length: 4 }, (_, i) => new Date().getFullYear() - 1 + i).map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+          <button onClick={handleImport} disabled={importState.busy} style={{
+            background: '#2E5BFF', color: 'white', padding: '7px 12px', borderRadius: '8px',
+            fontWeight: '500', fontSize: '13px', border: 'none', cursor: importState.busy ? 'default' : 'pointer',
+            opacity: importState.busy ? 0.6 : 1, whiteSpace: 'nowrap'
+          }}>
+            {importState.busy ? 'Loading…' : 'Import Thai holidays'}
+          </button>
+        </div>
       </div>
+
+      {importState.message && (
+        <div style={{ marginTop: '-12px', marginBottom: '24px', fontSize: '13px', color: 'var(--text-muted)' }}>
+          {importState.message}
+        </div>
+      )}
 
       {/* Add Special Holiday */}
       <div style={{ marginBottom: '32px' }}>

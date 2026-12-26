@@ -38,6 +38,7 @@ interface DataStoreContextType {
   updateDoctor: (doctor: Doctor) => void;
   deleteDoctor: (id: string) => void;
   addHoliday: (holiday: PublicHoliday) => void;
+  addHolidays: (items: PublicHoliday[]) => void;
   deleteHoliday: (id: string) => void;
   setHolidays: React.Dispatch<React.SetStateAction<PublicHoliday[]>>;
   generateSchedule: (month: number, year: number, selectedYears?: Set<ResidencyYear>) => ShiftSchedule;
@@ -150,6 +151,19 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }).catch(err => console.error("Error adding holiday:", err));
   };
 
+  // Add several holidays in one state update (calling addHoliday in a loop would
+  // drop all but the last from state, since each call sees the same `holidays`).
+  const addHolidays = (items: PublicHoliday[]) => {
+    if (items.length === 0) return;
+    setHolidays(prev => [...prev, ...items]);
+    items.forEach(holiday => {
+      setDoc(doc(db, "holidays", holiday.id), {
+        ...holiday,
+        date: Timestamp.fromDate(holiday.date),
+      }).catch(err => console.error("Error adding holiday:", err));
+    });
+  };
+
   const deleteHoliday = (id: string) => {
     const next = holidays.filter(h => h.id !== id);
     setHolidays(next);
@@ -243,11 +257,16 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
     const curBlockLens = getBlockLens(year, month);
 
-    // All prior schedules for THIS residency year (used for the history tie-breaker)
-    const priorScheds = workingSchedules.filter(s =>
-      [...s.selectedYears].sort().join(',') === ryKey &&
-      (s.year < year || (s.year === year && s.month < month))
-    );
+    // All prior schedules for THIS residency year, one per month (latest wins if
+    // Firestore ever holds duplicates), oldest first.
+    const priorByMonth = new Map<string, ShiftSchedule>();
+    workingSchedules
+      .filter(s =>
+        [...s.selectedYears].sort().join(',') === ryKey &&
+        (s.year < year || (s.year === year && s.month < month)))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .forEach(s => priorByMonth.set(`${s.year}-${s.month}`, s));
+    const priorScheds = [...priorByMonth.values()].sort((a, b) => a.year - b.year || a.month - b.month);
 
     // Most recent day each doctor worked, as an absolute day number — lets us
     // enforce a minimum rest gap across month boundaries, not just "not yesterday".
@@ -261,75 +280,122 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       });
     });
 
-    // Cumulative historical counts per doctor: baseline (paper) + every prior app schedule.
-    // Used as a TIE-BREAKER only — not as the primary balancing criterion.
-    // Primary balance happens in-month so every doctor gets a fair share each month.
-    const histWeekday = new Map<string, number>();
-    const histFriday = new Map<string, number>();
-    const histWeekend = new Map<string, number>();
-    // Cumulative shifts falling inside a 3-day / >3-day holiday block — baseline
-    // (paper) + every prior app schedule. Without this, the day-of-week counters
-    // above can't tell "worked every Songkran for 3 years" from "worked normal weekends".
-    const histLong3 = new Map<string, number>();
-    const histExtraLong = new Map<string, number>();
-    eligibleDoctors.forEach(d => {
-      const b = d.baselines || {};
-      let wkday = b.weekdayPrev ?? 0;
-      let fri = 0;
-      let wkend = b.weekendPrev ?? 0;
-      let long3 = b.longHoliday3Prev ?? 0;
-      let extraLong = b.extraLongHolidayPrev ?? 0;
-      priorScheds.forEach(s => {
-        const lens = getBlockLens(s.year, s.month);
-        s.assignments.filter(a => a.doctorId === d.id).forEach(a => {
-          const dow = new Date(s.year, s.month - 1, a.day).getDay();
-          if (dow === 0 || dow === 6) wkend++;
-          else if (dow === 5) fri++;
-          else wkday++;
-          const len = lens[a.day] ?? 0;
-          if (len === 3) long3++;
-          else if (len > 3) extraLong++;
-        });
+    // Shift categories. Any public holiday counts as a holiday shift, the same as
+    // Sat/Sun, whatever weekday it falls on — matching the workload analytics.
+    // (Previously a weekday holiday was balanced as an ordinary weekday.)
+    type Cat = 'wkday' | 'fri' | 'hol';
+    const isHolidayDate = (y: number, m: number, d: number) =>
+      holidays.some(h => {
+        const hd = new Date(h.date);
+        return hd.getFullYear() === y && hd.getMonth() === m - 1 && hd.getDate() === d;
       });
-      histWeekday.set(d.id, wkday);
-      histFriday.set(d.id, fri);
-      histWeekend.set(d.id, wkend);
-      histLong3.set(d.id, long3);
-      histExtraLong.set(d.id, extraLong);
+    const categoryOf = (y: number, m: number, d: number): Cat => {
+      const dow = new Date(y, m - 1, d).getDay();
+      if (dow === 0 || dow === 6 || isHolidayDate(y, m, d)) return 'hol';
+      if (dow === 5) return 'fri';
+      return 'wkday';
+    };
+    // Long-term balance buckets. Weekdays and Fridays are both ordinary workdays,
+    // so their long-term balance is tracked together ('work'): otherwise a doctor
+    // who covers many Fridays (because few others can) looks "behind on weekdays"
+    // and gets loaded with even more. In-month balance still keeps them separate.
+    type Bucket = Cat | 'work' | 'long3' | 'extraLong';
+    const BUCKETS: Bucket[] = ['wkday', 'fri', 'hol', 'work', 'long3', 'extraLong'];
+    const longTermBucket = (c: Cat): Bucket => (c === 'hol' ? 'hol' : 'work');
+
+    // History from prior app schedules: shifts per bucket, and the number of
+    // months each doctor actually took part in (had at least one shift). Counting
+    // only those months means a newcomer, a re-added doctor, or someone off for a
+    // whole month isn't treated as "owing" shifts for months they weren't there.
+    const appCount = new Map<Bucket, Map<string, number>>();
+    BUCKETS.forEach(b => appCount.set(b, new Map()));
+    const monthsActive = new Map<string, number>();
+    const bump = (map: Map<string, number>, id: string, by = 1) => map.set(id, (map.get(id) ?? 0) + by);
+    priorScheds.forEach(s => {
+      const lens = getBlockLens(s.year, s.month);
+      const seen = new Set<string>();
+      s.assignments.forEach(a => {
+        if (!a.doctorId) return;
+        seen.add(a.doctorId);
+        const c = categoryOf(s.year, s.month, a.day);
+        bump(appCount.get(c)!, a.doctorId);
+        if (c !== 'hol') bump(appCount.get('work')!, a.doctorId);
+        const len = lens[a.day] ?? 0;
+        if (len === 3) bump(appCount.get('long3')!, a.doctorId);
+        else if (len > 3) bump(appCount.get('extraLong')!, a.doctorId);
+      });
+      seen.forEach(id => bump(monthsActive, id));
     });
 
-    // In-month per-type counters — reset to 0 each month so within-month balance is fair.
-    const weekdayShifts = new Map<string, number>();
-    const fridayShifts = new Map<string, number>();
-    const weekendShifts = new Map<string, number>();
-    eligibleDoctors.forEach(d => {
-      weekdayShifts.set(d.id, 0);
-      fridayShifts.set(d.id, 0);
-      weekendShifts.set(d.id, 0);
-    });
-    const long3Shifts = new Map<string, number>();
-    const extraLongShifts = new Map<string, number>();
-    eligibleDoctors.forEach(d => {
-      long3Shifts.set(d.id, 0);
-      extraLongShifts.set(d.id, 0);
-    });
+    // Paper-record baselines per bucket (undefined = not entered).
+    const baselineOf = (d: (typeof eligibleDoctors)[0], b: Bucket): number | undefined => {
+      const bl = d.baselines;
+      if (!bl) return undefined;
+      switch (b) {
+        case 'work': return bl.weekdayPrev; // เวรวันธรรมดา covers Mon–Fri
+        case 'hol':
+          return bl.weekendPrev === undefined && bl.weekdayHolidayPrev === undefined
+            ? undefined : (bl.weekendPrev ?? 0) + (bl.weekdayHolidayPrev ?? 0);
+        case 'long3': return bl.longHoliday3Prev;
+        case 'extraLong': return bl.extraLongHolidayPrev;
+        default: return undefined;
+      }
+    };
 
-    // Total shifts this month per doctor — used as a tie-breaker so that
-    // a doctor low on EVERY per-type counter doesn't accumulate shifts across
-    // all categories (e.g. weekday + Friday + weekend in the same month).
+    // Long-term deviation per doctor per bucket: how many shifts above (+) or
+    // below (−) their fair share they are so far. Fair share = the group's average
+    // shifts per active month × the months this doctor was active, plus how far
+    // their paper baseline is from the group's average baseline. A doctor with no
+    // history and no baseline sits at exactly 0 (the average), so they are never
+    // loaded up with "catch-up" shifts.
+    const deviation = new Map<Bucket, Map<string, number>>();
+    BUCKETS.forEach(b => {
+      const counts = appCount.get(b)!;
+      // Friday fair share is measured only among doctors who can work Fridays —
+      // otherwise everyone who can looks "above average" next to those who can't.
+      const group = b === 'fri' ? eligibleDoctors.filter(d => !d.offDays.includes(5)) : eligibleDoctors;
+      let totalShifts = 0, totalMonths = 0;
+      group.forEach(d => {
+        const ma = monthsActive.get(d.id) ?? 0;
+        if (ma > 0) { totalShifts += counts.get(d.id) ?? 0; totalMonths += ma; }
+      });
+      const ratePerMonth = totalMonths > 0 ? totalShifts / totalMonths : 0;
+      const bases = eligibleDoctors.map(d => baselineOf(d, b)).filter((v): v is number => v !== undefined);
+      const baseMean = bases.length > 0 ? bases.reduce((x, y) => x + y, 0) / bases.length : 0;
+      const devMap = new Map<string, number>();
+      eligibleDoctors.forEach(d => {
+        const ma = monthsActive.get(d.id) ?? 0;
+        const appDev = ma > 0 ? (counts.get(d.id) ?? 0) - ratePerMonth * ma : 0;
+        const base = baselineOf(d, b);
+        const baseDev = base !== undefined ? base - baseMean : 0;
+        devMap.set(d.id, appDev + baseDev);
+      });
+      deviation.set(b, devMap);
+    });
+    // How much past imbalance may shift this month's picks: rounded, and capped at
+    // ±2 shifts per category per month so catching up is gradual, not a pile-on.
+    const MAX_CARRY = 2;
+    const carry = (b: Bucket, id: string) =>
+      Math.round(Math.max(-MAX_CARRY, Math.min(MAX_CARRY, deviation.get(b)!.get(id) ?? 0)));
+
+    // In-month counters — reset each month.
+    const monthCount = new Map<Bucket, Map<string, number>>();
+    BUCKETS.forEach(b => {
+      const m = new Map<string, number>();
+      eligibleDoctors.forEach(d => m.set(d.id, 0));
+      monthCount.set(b, m);
+    });
+    // Total shifts this month per doctor — tie-breaker so a doctor low on every
+    // category doesn't accumulate shifts across all of them in the same month.
     const totalShifts = new Map<string, number>();
     eligibleDoctors.forEach(d => totalShifts.set(d.id, 0));
 
     const assignments = [];
     for (let day = 1; day <= daysInMonth; day++) {
       const dow = new Date(year, month - 1, day).getDay();
-      const isFriday = dow === 5;
       const isWeekend = dow === 0 || dow === 6;
-      const isWeekdayHoliday = !isWeekend &&
-        holidays.some(h => {
-          const hd = new Date(h.date);
-          return hd.getFullYear() === year && hd.getMonth() === month - 1 && hd.getDate() === day;
-        });
+      const isWeekdayHoliday = !isWeekend && isHolidayDate(year, month, day);
+      const cat = categoryOf(year, month, day);
       // On weekday public holidays, offDays don't apply (everyone can work the special day)
       const isAvailable = (d: (typeof eligibleDoctors)[0]) =>
         (isWeekdayHoliday || !d.offDays.includes(dow)) &&
@@ -342,41 +408,31 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
       const pickBest = (pool: (typeof eligibleDoctors)): (typeof eligibleDoctors)[0] | null => {
         if (pool.length === 0) return null;
+        const lowest = (p: typeof pool, score: (d: (typeof pool)[0]) => number) => {
+          const min = Math.min(...p.map(score));
+          return p.filter(d => score(d) === min);
+        };
 
-        // 0) On long-holiday-block days, prefer fewest cumulative shifts inside such
-        //    blocks (this month + history/baseline). The weekday/friday/weekend
-        //    counters below can't see this dimension, so without it one doctor can
-        //    get stuck covering every Songkran/New Year while looking "balanced".
+        // 0) On long-holiday-block days, fewest block shifts this month plus
+        //    carried-over block imbalance, so nobody gets stuck covering every
+        //    Songkran/New Year while looking "balanced" on the other counters.
         if (blockBucket) {
-          const blockShiftMap = blockBucket === 'long3' ? long3Shifts : extraLongShifts;
-          const blockHistMap = blockBucket === 'long3' ? histLong3 : histExtraLong;
-          const blockCount = (d: (typeof eligibleDoctors)[0]) =>
-            (blockShiftMap.get(d.id) ?? 0) + (blockHistMap.get(d.id) ?? 0);
-          const minBlock = Math.min(...pool.map(blockCount));
-          const blockTied = pool.filter(d => blockCount(d) === minBlock);
-          if (blockTied.length === 1) return blockTied[0];
-          pool = blockTied;
+          pool = lowest(pool, d => (monthCount.get(blockBucket)!.get(d.id) ?? 0) + carry(blockBucket, d.id));
+          if (pool.length === 1) return pool[0];
         }
 
-        let shiftMap: Map<string, number>;
-        let histMap: Map<string, number>;
-        if (isWeekend)      { shiftMap = weekendShifts; histMap = histWeekend; }
-        else if (isFriday)  { shiftMap = fridayShifts;  histMap = histFriday;  }
-        else                { shiftMap = weekdayShifts; histMap = histWeekday; }
-
-        // 1) Fewest of THIS shift type IN THIS MONTH (primary in-month balance)
-        const minShifts = Math.min(...pool.map(d => shiftMap.get(d.id) ?? 0));
-        let tied = pool.filter(d => (shiftMap.get(d.id) ?? 0) === minShifts);
+        // 1) Fewest shifts of THIS category this month, adjusted by carried-over
+        //    long-term imbalance (holidays, or workdays = weekdays + Fridays).
+        const ltb = longTermBucket(cat);
+        let tied = lowest(pool, d => (monthCount.get(cat)!.get(d.id) ?? 0) + carry(ltb, d.id));
         if (tied.length === 1) return tied[0];
 
-        // 2) Tie-break: fewest TOTAL shifts this month (cross-type fairness)
-        const minTotal = Math.min(...tied.map(d => totalShifts.get(d.id) ?? 0));
-        tied = tied.filter(d => (totalShifts.get(d.id) ?? 0) === minTotal);
+        // 2) Fewest TOTAL shifts this month (cross-category fairness)
+        tied = lowest(tied, d => totalShifts.get(d.id) ?? 0);
         if (tied.length === 1) return tied[0];
 
-        // 3) Tie-break: lowest cumulative history for THIS type (long-term fairness)
-        const minHist = Math.min(...tied.map(d => histMap.get(d.id) ?? 0));
-        tied = tied.filter(d => (histMap.get(d.id) ?? 0) === minHist);
+        // 3) Exact (unrounded) long-term deviation
+        tied = lowest(tied, d => deviation.get(ltb)!.get(d.id) ?? 0);
         if (tied.length === 1) return tied[0];
 
         // 4) Final tie-break: random
@@ -393,25 +449,36 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         return last === undefined || currentSerial - last >= minGap;
       });
 
-      let selectedDoc = pickBest(withMinGap(3));
-      if (!selectedDoc) selectedDoc = pickBest(withMinGap(2));
-      if (!selectedDoc) selectedDoc = pickBest(availableDoctors);
+      let selectedDoc: (typeof eligibleDoctors)[0] | null = null;
+      if (cat === 'fri') {
+        // Fridays: spread them evenly FIRST, then prefer rest. Running the ≥3-day
+        // rest preference first let whoever happened to be rested win almost
+        // every Friday (e.g. 21 vs 5 over six months between two Friday-capable
+        // doctors). Back-to-back shifts are still avoided when possible.
+        const base = withMinGap(2).length > 0 ? withMinGap(2) : availableDoctors;
+        if (base.length > 0) {
+          const friScore = (d: (typeof eligibleDoctors)[0]) =>
+            (monthCount.get('fri')!.get(d.id) ?? 0) + carry('fri', d.id);
+          const minFri = Math.min(...base.map(friScore));
+          const fewestFri = base.filter(d => friScore(d) === minFri);
+          const rested = fewestFri.filter(d => {
+            const last = lastShiftDay.get(d.id);
+            return last === undefined || currentSerial - last >= 3;
+          });
+          selectedDoc = pickBest(rested) ?? pickBest(fewestFri);
+        }
+      } else {
+        selectedDoc = pickBest(withMinGap(3));
+        if (!selectedDoc) selectedDoc = pickBest(withMinGap(2));
+        if (!selectedDoc) selectedDoc = pickBest(availableDoctors);
+      }
 
       assignments.push({ id: uuidv4(), day, doctorId: selectedDoc?.id ?? null, isManualOverride: false });
       if (selectedDoc) {
-        if (isWeekend) {
-          weekendShifts.set(selectedDoc.id, (weekendShifts.get(selectedDoc.id) ?? 0) + 1);
-        } else if (isFriday) {
-          fridayShifts.set(selectedDoc.id, (fridayShifts.get(selectedDoc.id) ?? 0) + 1);
-        } else {
-          weekdayShifts.set(selectedDoc.id, (weekdayShifts.get(selectedDoc.id) ?? 0) + 1);
-        }
-        totalShifts.set(selectedDoc.id, (totalShifts.get(selectedDoc.id) ?? 0) + 1);
-        if (blockBucket === 'long3') {
-          long3Shifts.set(selectedDoc.id, (long3Shifts.get(selectedDoc.id) ?? 0) + 1);
-        } else if (blockBucket === 'extraLong') {
-          extraLongShifts.set(selectedDoc.id, (extraLongShifts.get(selectedDoc.id) ?? 0) + 1);
-        }
+        bump(monthCount.get(cat)!, selectedDoc.id);
+        if (cat !== 'hol') bump(monthCount.get('work')!, selectedDoc.id);
+        if (blockBucket) bump(monthCount.get(blockBucket)!, selectedDoc.id);
+        bump(totalShifts, selectedDoc.id);
         lastShiftDay.set(selectedDoc.id, currentSerial);
       }
     }
@@ -626,7 +693,7 @@ export const DataStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     <DataStoreContext.Provider value={{
       doctors, schedules, holidays,
       addDoctor, updateDoctor, deleteDoctor,
-      addHoliday, deleteHoliday, setHolidays: setHolidaysWithSync,
+      addHoliday, addHolidays, deleteHoliday, setHolidays: setHolidaysWithSync,
       generateSchedule, generateSchedulesBatch, deleteSchedule, deleteScheduleByYear, updateAssignment,
       generateLineMessage, generateCombinedCSV, saveWorkloadSnapshots
     }}>

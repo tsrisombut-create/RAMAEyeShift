@@ -346,7 +346,7 @@ export default function DoctorManagement() {
             }}>
               <Edit2 size={14} color="var(--text-muted)" />
             </button>
-            <button onClick={(e) => { e.stopPropagation(); if(window.confirm(`Delete ${doc.name}?`)) deleteDoctor(doc.id); }} style={{ 
+            <button onClick={(e) => { e.stopPropagation(); if(window.confirm(`Delete ${doc.name}?\n\nTheir past shifts will no longer count toward fairness balancing, and their upcoming shifts will be cleared.\n\nTo take them out of the shift pool but keep their history, cancel and use the power button instead.`)) deleteDoctor(doc.id); }} style={{ 
               width: '32px', height: '32px', borderRadius: '8px', background: '#FFD6D6', 
               border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' 
             }}>

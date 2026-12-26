@@ -1,11 +1,13 @@
 import { useDataStore } from '../store/DataStore';
 import { useNavigate } from 'react-router-dom';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, getDoctorInitial } from '../models';
 import { Users, CalendarCheck, AlertTriangle, CalendarX, Shuffle, UserPlus, MessageSquare, CalendarMinus, ChevronRight } from 'lucide-react';
 
 export default function Dashboard() {
   const { doctors, schedules } = useDataStore();
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
 
   const latestSchedule = [...schedules].sort((a,b) => {
     if (a.year !== b.year) return b.year - a.year;
@@ -44,6 +46,7 @@ export default function Dashboard() {
           </span>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{docs.length} People</span>
         </div>
+        <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : '1fr', gap: '8px' }}>
         {docs.map(doc => {
           const totalShifts = schedules.reduce((sum, s) => sum + s.assignments.filter(a => a.doctorId === doc.id).length, 0);
           return (
@@ -68,6 +71,7 @@ export default function Dashboard() {
             </div>
           )
         })}
+        </div>
       </div>
     );
   };
@@ -100,24 +104,25 @@ export default function Dashboard() {
 
       {/* Latest Schedule Card */}
       {latestSchedule ? (
-        <div className="card-premium" style={{ background: 'var(--bg-card)', padding: '24px', borderRadius: '20px', marginBottom: '24px', position: 'relative', overflow: 'hidden' }}>
+        <div className="card-premium" style={{ background: 'var(--bg-card)', padding: isMobile ? '18px' : '24px', borderRadius: '20px', marginBottom: '24px', position: 'relative', overflow: 'hidden' }}>
           {/* Subtle Decorative Background */}
           <div style={{ position: 'absolute', top: '-20px', right: '-20px', width: '120px', height: '120px', background: 'var(--primary-glow)', borderRadius: '50%', filter: 'blur(40px)', zIndex: 0, opacity: 0.6 }}></div>
           
           <div style={{ position: 'relative', zIndex: 1 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-               <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '20px' }}>
+               <div style={{ minWidth: 0 }}>
                   <div style={{ color: 'var(--primary)', fontWeight: '700', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '4px' }}>Latest Schedule</div>
-                  <h2 style={{ fontSize: '24px', fontWeight: '800', margin: 0, letterSpacing: '-0.02em' }}>
+                  <h2 style={{ fontSize: isMobile ? '21px' : '24px', fontWeight: '800', margin: 0, letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>
                      {monthNames[latestSchedule.month - 1]} {latestSchedule.year}
                   </h2>
                </div>
                <button onClick={() => navigate('/schedule')} style={{ 
                  background: 'var(--primary-glow)', color: 'var(--primary)', border: 'none', 
-                 padding: '10px 20px', borderRadius: '12px', fontWeight: '700', fontSize: '13px', 
-                 cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '6px'
+                 padding: isMobile ? '8px 12px' : '10px 20px', borderRadius: '12px', fontWeight: '700', fontSize: '13px',
+                 cursor: 'pointer', transition: 'all 0.2s', display: 'flex', alignItems: 'center', gap: '4px',
+                 whiteSpace: 'nowrap', flexShrink: 0
                }}>
-                 View Details <ChevronRight size={14} />
+                 {isMobile ? 'View' : 'View Details'} <ChevronRight size={14} />
                </button>
             </div>
 
@@ -203,7 +208,7 @@ export default function Dashboard() {
                Manage
             </button>
          </div>
-         <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-start', padding: '0 8px' }}>
+         <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? '18px' : '12px', alignItems: isMobile ? 'stretch' : 'flex-start', padding: '0 8px' }}>
              {[ResidencyYear.year3, ResidencyYear.year2, ResidencyYear.year1].map(renderDoctorGroup)}
          </div>
       </div>
@@ -212,21 +217,21 @@ export default function Dashboard() {
       <div>
          <h3 style={{ fontSize: '16px', fontWeight: '600', marginBottom: '12px', padding: '0 8px' }}>Quick Actions</h3>
          <div style={{ display: 'flex', gap: '12px', marginBottom: '12px', padding: '0 8px' }}>
-            <QuickActionCard 
+            <QuickActionCard vertical={isMobile}
               icon={<Shuffle size={18} strokeWidth={2.5} />} 
               color="#2E5BFF" title="Create Table" subtitle="Auto create" onClick={() => navigate('/schedule')} 
             />
-            <QuickActionCard 
+            <QuickActionCard vertical={isMobile}
               icon={<UserPlus size={18} strokeWidth={2.5} />} 
               color="#00B27A" title="Add Doctor" subtitle="Manage info" onClick={() => navigate('/doctors')} 
             />
          </div>
          <div style={{ display: 'flex', gap: '12px', padding: '0 8px' }}>
-            <QuickActionCard 
+            <QuickActionCard vertical={isMobile}
               icon={<MessageSquare size={18} strokeWidth={2.5} />} 
               color="#25D366" title="Send LINE" subtitle="Copy message" onClick={() => navigate('/schedule')} 
             />
-            <QuickActionCard 
+            <QuickActionCard vertical={isMobile}
               icon={<CalendarMinus size={18} strokeWidth={2.5} />} 
               color="#E67E22" title="Holidays" subtitle="Manage holidays" onClick={() => navigate('/holidays')} 
             />
@@ -249,18 +254,21 @@ function StatTile({ icon, color, value, label, onClick }: any) {
   )
 }
 
-function QuickActionCard({ icon, color, title, subtitle, onClick }: any) {
+function QuickActionCard({ icon, color, title, subtitle, onClick, vertical }: any) {
+  // vertical (phones): icon above the text so titles fit on one line
   return (
     <div onClick={onClick} className="card-premium" style={{
-      display: 'flex', flex: 1, alignItems: 'center', gap: '16px', padding: '16px',
+      display: 'flex', flex: 1, minWidth: 0,
+      flexDirection: vertical ? 'column' : 'row', alignItems: vertical ? 'flex-start' : 'center',
+      gap: vertical ? '10px' : '16px', padding: vertical ? '14px' : '16px',
       cursor: 'pointer'
     }}>
       <div style={{ width: '40px', height: '40px', borderRadius: '10px', background: `${color}1A`, display: 'flex', alignItems: 'center', justifyContent: 'center', color }}>
         {icon}
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column' }}>
-         <span style={{ fontSize: '15px', fontWeight: '700', letterSpacing: '-0.01em' }}>{title}</span>
-         <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-muted)' }}>{subtitle}</span>
+      <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth: '100%' }}>
+         <span style={{ fontSize: '15px', fontWeight: '700', letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</span>
+         <span style={{ fontSize: '12px', fontWeight: '500', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{subtitle}</span>
       </div>
     </div>
   )

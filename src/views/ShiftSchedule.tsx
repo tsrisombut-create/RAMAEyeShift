@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useDataStore } from '../store/DataStore';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, getDoctorInitial, isDayBlackedOut } from '../models';
 import type { Doctor, ShiftSchedule } from '../models';
 import { BarChart3, Shuffle, Trash2, CalendarX, X, MessageSquare, Download, CheckCircle2, UserX, Check, AlertCircle, Copy, Lock, ChevronLeft, ChevronRight } from 'lucide-react';
@@ -10,6 +11,7 @@ const ADMIN_PASSWORD = "fuckshit";
 export default function ShiftScheduleView() {
   const { schedules, generateSchedulesBatch, deleteSchedule, deleteScheduleByYear, updateAssignment, doctors, generateLineMessage, generateCombinedCSV, holidays } = useDataStore();
   
+  const isMobile = useIsMobile();
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [isGenerating, setIsGenerating] = useState(false);
@@ -243,12 +245,12 @@ export default function ShiftScheduleView() {
 
     return (
       <div style={{ background: 'var(--bg-card)', borderRadius: '16px', marginBottom: '16px', overflowX: 'auto', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '14px 20px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', padding: isMobile ? '12px 14px' : '14px 20px', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontSize: '18px', fontWeight: 'bold', letterSpacing: '-0.02em' }}>{engMonths[selectedMonth - 1]} {selectedYear}</div>
+            <div style={{ fontSize: isMobile ? '16px' : '18px', fontWeight: 'bold', letterSpacing: '-0.02em', whiteSpace: 'nowrap' }}>{engMonths[selectedMonth - 1]} {selectedYear}</div>
             <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>{monthSchedules.length} Year Groups</div>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
              {isMonthLocked && (
                <span title="More than 3 days into this month: schedules can't be regenerated or deleted. Use Swap to change single days." style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11px', fontWeight: '700', color: 'var(--text-muted)', background: 'rgba(0,0,0,0.05)', borderRadius: '6px', padding: '3px 8px' }}>
                  <Lock size={10} /> Locked
@@ -276,13 +278,14 @@ export default function ShiftScheduleView() {
           </div>
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: `${50 + 80 + yearGroups.length * 160}px` }}>
+        {/* Phones: fixed layout so every R column fits on screen; Date and Day share one column */}
+        <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: isMobile ? 'fixed' : 'auto', minWidth: isMobile ? 0 : `${50 + 80 + yearGroups.length * 160}px` }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border)', background: 'rgba(0,0,0,0.02)' }}>
-              <th style={{ width: '50px', padding: '12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>Date</th>
-              <th style={{ width: '80px', padding: '12px', textAlign: 'left', fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>Day</th>
+              <th style={{ width: isMobile ? '46px' : '50px', padding: isMobile ? '10px 4px' : '12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>{isMobile ? 'Day' : 'Date'}</th>
+              {!isMobile && <th style={{ width: '80px', padding: '12px', textAlign: 'left', fontSize: '12px', color: 'var(--text-muted)', fontWeight: '600' }}>Day</th>}
               {yearGroups.map(g => (
-                <th key={g.year} style={{ padding: '12px', textAlign: 'left', fontSize: '12px', color: residencyYearBadgeColor(g.year), fontWeight: '700' }}>
+                <th key={g.year} style={{ padding: isMobile ? '10px 4px' : '12px', textAlign: 'left', fontSize: '12px', color: residencyYearBadgeColor(g.year), fontWeight: '700' }}>
                   {residencyYearShortName(g.year)}
                 </th>
               ))}
@@ -302,19 +305,24 @@ export default function ShiftScheduleView() {
 
               return (
                 <tr key={dayNum} style={{ borderBottom: '1px solid var(--border)', background: isSpecialDay ? 'rgba(231, 76, 60, 0.04)' : 'transparent' }}>
-                  <td style={{ padding: '10px 12px', textAlign: 'center' }}>
+                  <td style={{ padding: isMobile ? '6px 2px' : '10px 12px', textAlign: 'center' }} title={holiday?.name}>
                     <div style={{ width: '30px', height: '30px', borderRadius: '50%', background: isSpecialDay ? '#FFD6D6' : 'rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto', fontSize: '13px', fontWeight: '800', color: isSpecialDay ? '#E74C3C' : 'var(--text-main)' }}>
                       {dayNum}
                     </div>
+                    {isMobile && (
+                      <div style={{ fontSize: '10px', fontWeight: isSpecialDay ? 800 : 600, color: isSpecialDay ? '#E74C3C' : 'var(--text-muted)', marginTop: '2px' }}>
+                        {['Su','Mo','Tu','We','Th','Fr','Sa'][dow]}
+                      </div>
+                    )}
                   </td>
-                  <td style={{ padding: '10px 12px' }}>
+                  {!isMobile && <td style={{ padding: '10px 12px' }}>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
                       <span style={{ fontSize: '13px', fontWeight: isSpecialDay ? '800' : '600', color: isSpecialDay ? '#E74C3C' : 'var(--text-main)' }}>
                         {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dow]}
                       </span>
                       {isHoliday && <span style={{ fontSize: '9px', color: '#E74C3C', fontWeight: 'bold', whiteSpace: 'nowrap' }}>{holiday.name}</span>}
                     </div>
-                  </td>
+                  </td>}
                   {yearGroups.map(g => {
                     const sched = monthSchedules.find(s => s.id === g.scheduleId);
                     const assign = sched?.assignments.find(a => a.day === dayNum);
@@ -324,20 +332,20 @@ export default function ShiftScheduleView() {
                       <td
                         key={g.year}
                         onClick={() => sched && requirePassword('Swap Shift', () => setEditTarget({ schedule: sched, day: dayNum }))}
-                        style={{ padding: '10px 12px', cursor: 'pointer' }}
+                        style={{ padding: isMobile ? '6px 3px' : '10px 12px', cursor: 'pointer' }}
                       >
                         {doc ? (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: `${residencyYearBadgeColor(doc.residencyYear)}12`, padding: '6px 10px', borderRadius: '8px' }}>
-                            <div style={{ width: '22px', height: '22px', borderRadius: '50%', background: residencyYearBadgeColor(doc.residencyYear), color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', fontWeight: 'bold', flexShrink: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', background: `${residencyYearBadgeColor(doc.residencyYear)}12`, padding: isMobile ? '7px 6px' : '6px 10px', borderRadius: '8px', minWidth: 0 }}>
+                            {!isMobile && <div style={{ width: '22px', height: '22px', borderRadius: '50%', background: residencyYearBadgeColor(doc.residencyYear), color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '10px', fontWeight: 'bold', flexShrink: 0 }}>
                               {getDoctorInitial(doc.name)}
-                            </div>
-                            <span style={{ fontSize: '13px', fontWeight: '500', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            </div>}
+                            <span style={{ fontSize: isMobile ? '12px' : '13px', fontWeight: '500', color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
                               {doc.name.replace(/^(นพ\.|พญ\.)/, '')}
                             </span>
                             {assign?.isManualOverride && <AlertCircle size={10} color={residencyYearBadgeColor(doc.residencyYear)} style={{ opacity: 0.6 }} />}
                           </div>
                         ) : (
-                          <div style={{ fontSize: '11px', color: 'rgba(231, 76, 60, 0.35)', fontWeight: 'bold', fontStyle: 'italic', paddingLeft: '8px' }}>— empty —</div>
+                          <div style={{ fontSize: '11px', color: 'rgba(231, 76, 60, 0.35)', fontWeight: 'bold', fontStyle: 'italic', paddingLeft: isMobile ? '4px' : '8px', whiteSpace: 'nowrap' }}>{isMobile ? '— —' : '— empty —'}</div>
                         )}
                       </td>
                     );
@@ -853,20 +861,20 @@ export default function ShiftScheduleView() {
       {/* Residency Filter + New Set */}
       <div style={{ marginBottom: '16px' }}>
         <p style={{ fontSize: '13px', fontWeight: '600', color: 'var(--text-muted)', marginBottom: '8px' }}>Select Residency Years</p>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
           {[ResidencyYear.year1, ResidencyYear.year2, ResidencyYear.year3].map(ry => {
             const isSel = selectedYears.has(ry);
             const count = doctors.filter(d => d.residencyYear === ry).length;
             const c = residencyYearBadgeColor(ry);
             return (
-              <button key={ry} onClick={() => toggleYear(ry)} style={{ padding: '8px 14px', borderRadius: '10px', display: 'flex', flexDirection: 'column', alignItems: 'center', background: isSel ? c : `${c}1A`, color: isSel ? 'white' : c, border: `1px solid ${isSel ? c : `${c}4D`}`, cursor: 'pointer', transition: 'all 0.2s', minWidth: '70px' }}>
+              <button key={ry} onClick={() => toggleYear(ry)} style={{ padding: isMobile ? '8px 6px' : '8px 14px', flex: isMobile ? 1 : undefined, borderRadius: '10px', display: 'flex', flexDirection: 'column', alignItems: 'center', background: isSel ? c : `${c}1A`, color: isSel ? 'white' : c, border: `1px solid ${isSel ? c : `${c}4D`}`, cursor: 'pointer', transition: 'all 0.2s', minWidth: '70px' }}>
                 <span style={{ fontSize: '13px', fontWeight: isSel ? 'bold' : '500' }}>{residencyYearShortName(ry)}</span>
-                <span style={{ fontSize: '10px', opacity: 0.8 }}>{count} People</span>
+                <span style={{ fontSize: '10px', opacity: 0.8, whiteSpace: 'nowrap' }}>{count} People</span>
               </button>
             )
           })}
-          <div style={{ flex: 1 }} />
-          <button onClick={() => requirePassword('Create New Schedule', handleGenerateClick)} disabled={isGenerating || selectedYears.size === 0 || isRegenerateLocked} style={{ background: isRegenerateLocked ? '#95A5A6' : '#2E5BFF', color: 'white', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: 'bold', fontSize: '14px', cursor: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 'not-allowed' : 'pointer', opacity: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          {!isMobile && <div style={{ flex: 1 }} />}
+          <button onClick={() => requirePassword('Create New Schedule', handleGenerateClick)} disabled={isGenerating || selectedYears.size === 0 || isRegenerateLocked} style={{ background: isRegenerateLocked ? '#95A5A6' : '#2E5BFF', color: 'white', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: 'bold', fontSize: '14px', cursor: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 'not-allowed' : 'pointer', opacity: isGenerating || selectedYears.size === 0 || isRegenerateLocked ? 0.6 : 1, display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, whiteSpace: 'nowrap', justifyContent: 'center', flexBasis: isMobile ? '100%' : undefined }}>
             {isRegenerateLocked ? <Lock size={16} /> : <Shuffle size={16} />}
             {isGenerating ? 'Generating...' : isRegenerateLocked ? 'Locked' : 'New Set'}
           </button>

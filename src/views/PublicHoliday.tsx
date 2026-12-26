@@ -98,7 +98,7 @@ export default function PublicHolidayView() {
   };
 
   const yearNavBtn: React.CSSProperties = {
-    width: '28px', height: '28px', borderRadius: '8px', border: 'none', background: 'rgba(0,0,0,0.06)',
+    width: '28px', height: '28px', borderRadius: '8px', border: 'none', background: 'rgba(128,128,128,0.18)',
     color: 'var(--text-main)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0,
   };
 
@@ -223,7 +223,7 @@ export default function PublicHolidayView() {
                     {monthNames[group.month]} {group.year}
                   </span>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    {group.items.length} Days
+                    {group.items.length} {group.items.length === 1 ? 'day' : 'days'}
                   </span>
                 </div>
 

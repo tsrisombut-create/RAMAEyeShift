@@ -2,6 +2,7 @@ import { useState, useMemo, Fragment } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useDataStore } from '../store/DataStore';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { ResidencyYear, residencyYearBadgeColor, residencyYearShortName, dayOfWeekShortname, getDoctorInitial, type Doctor } from '../models';
 import { BlackoutCalendar, type BlackoutDate } from '../components/BlackoutCalendar';
 import { v4 as uuidv4 } from 'uuid';
@@ -10,6 +11,7 @@ import { Moon, Edit2, Trash2, Plus, Search, UserX, X, Check, ChevronRight, Chevr
 export default function DoctorManagement() {
   const { doctors, deleteDoctor, addDoctor, updateDoctor, schedules, holidays, saveWorkloadSnapshots } = useDataStore();
   const [snapshotState, setSnapshotState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const isMobile = useIsMobile();
 
   const [activeTab, setActiveTab] = useState<'doctors' | 'analytics'>('doctors');
   const [searchText, setSearchText] = useState('');
@@ -295,11 +297,11 @@ export default function DoctorManagement() {
       }} onClick={() => { setEditingDoc(doc); handleOpenModal(doc); }}>
         
         {/* Top Row: Avatar, Info, Actions */}
-        <div style={{ display: 'flex', alignItems: 'center', padding: '16px 20px', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: isMobile ? '14px' : '16px 20px', gap: isMobile ? '12px' : '16px' }}>
           <div style={{
-            width: '50px', height: '50px', borderRadius: '50%', background: residencyYearBadgeColor(doc.residencyYear),
+            width: isMobile ? '42px' : '50px', height: isMobile ? '42px' : '50px', borderRadius: '50%', background: residencyYearBadgeColor(doc.residencyYear),
             color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: '18px', fontWeight: 'bold', flexShrink: 0
+            fontSize: isMobile ? '16px' : '18px', fontWeight: 'bold', flexShrink: 0
           }}>
             {getDoctorInitial(doc.name)}
           </div>
@@ -308,14 +310,14 @@ export default function DoctorManagement() {
             <div style={{ fontWeight: '700', fontSize: '16px', marginBottom: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {doc.name}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', rowGap: '4px' }}>
               <span style={{ 
                 background: residencyYearBadgeColor(doc.residencyYear), color: 'white', padding: '2px 7px', 
                 borderRadius: '6px', fontSize: '11px', fontWeight: '600' 
               }}>
                 {residencyYearShortName(doc.residencyYear)}
               </span>
-              <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <span style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
                 <Moon size={12} fill="currentColor" /> Off: {doc.offDays.map(dayOfWeekShortname).join(', ')}
               </span>
               {doc.inactive && (
@@ -329,25 +331,25 @@ export default function DoctorManagement() {
             </div>
           </div>
           
-          <div style={{ display: 'flex', gap: '8px', marginLeft: '8px' }}>
+          <div style={{ display: 'flex', gap: isMobile ? '6px' : '8px', marginLeft: isMobile ? '0' : '8px', flexShrink: 0 }}>
             <button
               title={doc.inactive ? 'Turn on (add back to shift pool)' : 'Turn off (remove from shift pool)'}
               onClick={(e) => { e.stopPropagation(); updateDoctor({ ...doc, inactive: !doc.inactive }); }}
               style={{
                 width: '32px', height: '32px', borderRadius: '8px',
-                background: doc.inactive ? 'rgba(0,0,0,0.05)' : 'rgba(39,174,96,0.15)',
+                background: doc.inactive ? 'rgba(128,128,128,0.15)' : 'rgba(39,174,96,0.15)',
                 border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center'
               }}>
               <Power size={14} color={doc.inactive ? 'var(--text-muted)' : '#27AE60'} strokeWidth={2.5} />
             </button>
             <button onClick={(e) => { e.stopPropagation(); handleOpenModal(doc); }} style={{ 
-              width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(0,0,0,0.05)', 
+              width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(128,128,128,0.15)', 
               border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' 
             }}>
               <Edit2 size={14} color="var(--text-muted)" />
             </button>
             <button onClick={(e) => { e.stopPropagation(); if(window.confirm(`Delete ${doc.name}?\n\nTheir past shifts will no longer count toward fairness balancing, and their upcoming shifts will be cleared.\n\nTo take them out of the shift pool but keep their history, cancel and use the power button instead.`)) deleteDoctor(doc.id); }} style={{ 
-              width: '32px', height: '32px', borderRadius: '8px', background: '#FFD6D6', 
+              width: '32px', height: '32px', borderRadius: '8px', background: 'rgba(231,76,60,0.15)', 
               border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' 
             }}>
               <Trash2 size={14} color="#E74C3C" />
@@ -450,11 +452,11 @@ export default function DoctorManagement() {
   const setTeamOffDays = (days: number[]) => setOffDays(new Set(days));
 
   const teams = [
-    { name: 'Mon Team', days: [1, 2, 3], bg: '#BFDBFE', text: '#1A1A2E' },
-    { name: 'Tue Team', days: [2, 3, 4], bg: '#BBF7D0', text: '#1A1A2E' },
-    { name: 'Wed Team', days: [3, 4, 5], bg: '#E9D5FF', text: '#1A1A2E' },
-    { name: 'Thu Team', days: [4, 5, 6], bg: '#FED7AA', text: '#1A1A2E' },
-    { name: 'Fri Team', days: [5, 1], bg: '#FECDD3', text: '#1A1A2E' }
+    { name: 'Mon Team', days: [1, 2, 3], accent: '#2563EB' },
+    { name: 'Tue Team', days: [2, 3, 4], accent: '#15803D' },
+    { name: 'Wed Team', days: [3, 4, 5], accent: '#9333EA' },
+    { name: 'Thu Team', days: [4, 5, 6], accent: '#C2410C' },
+    { name: 'Fri Team', days: [5, 1], accent: '#E11D48' }
   ];
 
   const daysArr = [0, 1, 2, 3, 4, 5, 6];
@@ -463,10 +465,10 @@ export default function DoctorManagement() {
     <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '24px 16px 60px' }}>
 
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-        <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '16px' }}>
+        <div style={{ minWidth: 0 }}>
           <h1 style={{ fontSize: '28px', fontWeight: 'bold', margin: 0 }}>Doctors</h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: '4px 0 0' }}>Manage doctors and view workload analytics</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: '14px', margin: '4px 0 0' }}>{isMobile ? 'Doctors and workload' : 'Manage doctors and view workload analytics'}</p>
         </div>
         {activeTab === 'doctors' && (
           <button
@@ -474,7 +476,7 @@ export default function DoctorManagement() {
             style={{
               background: '#2E5BFF', color: 'white', border: 'none', padding: '9px 14px',
               borderRadius: '10px', fontWeight: '600', fontSize: '14px', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: '6px'
+              display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap', flexShrink: 0
             }}
           >
             <Plus size={16} strokeWidth={3} />
@@ -482,14 +484,14 @@ export default function DoctorManagement() {
           </button>
         )}
         {activeTab === 'analytics' && (
-          <div style={{ display: 'flex', gap: '6px', background: 'var(--bg-card)', padding: '4px', borderRadius: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)' }}>
+          <div style={{ display: 'flex', gap: '6px', background: 'var(--bg-card)', padding: '4px', borderRadius: '10px', boxShadow: '0 2px 8px rgba(0,0,0,0.05)', flexBasis: isMobile ? '100%' : undefined, justifyContent: 'space-between' }}>
             <button
               onClick={() => { if (selectedMonth === 1) { setSelectedMonth(12); setSelectedYear(v => v - 1); } else setSelectedMonth(v => v - 1); }}
               style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '8px', display: 'flex', color: 'var(--text-main)' }}
             >
               <ChevronLeft size={18} />
             </button>
-            <div style={{ display: 'flex', alignItems: 'center', padding: '0 10px', fontSize: '13px', fontWeight: 'bold', color: '#2E5BFF', minWidth: '120px', justifyContent: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', padding: '0 10px', fontSize: '13px', fontWeight: 'bold', color: '#2E5BFF', minWidth: '120px', justifyContent: 'center', whiteSpace: 'nowrap' }}>
               {engMonths[selectedMonth - 1]} {selectedYear}
             </div>
             <button
@@ -755,16 +757,34 @@ export default function DoctorManagement() {
                 {/* Patterns */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
                   {teams.map(t => {
-                    const isSel = Array.from(offDays).sort().join(',') === t.days.sort().join(',');
+                    const isSel = Array.from(offDays).sort().join(',') === [...t.days].sort().join(',');
                     return (
-                      <button key={t.name} onClick={() => setTeamOffDays(t.days)} style={{
-                        padding: '10px', borderRadius: '10px', background: isSel ? t.bg : `${t.bg}99`,
-                        border: isSel ? `2.5px solid ${t.bg}` : '2.5px solid transparent',
-                        textAlign: 'left', cursor: 'pointer', display: 'flex', flexDirection: 'column',
-                        boxShadow: isSel ? `0 0 0 1px ${t.text}` : 'none'
+                      <button key={t.name} onClick={() => setTeamOffDays(t.days)} aria-pressed={isSel} style={{
+                        position: 'relative', padding: '12px 14px', borderRadius: '12px', textAlign: 'left', cursor: 'pointer',
+                        display: 'flex', flexDirection: 'column', gap: '3px',
+                        // Selected: solid team colour, white text, check badge, lifted.
+                        // Unselected: neutral card with a small colour dot.
+                        background: isSel ? t.accent : 'var(--bg-card)',
+                        border: isSel ? `2px solid ${t.accent}` : '2px solid var(--border)',
+                        boxShadow: isSel ? `0 6px 16px ${t.accent}55` : 'none',
+                        transform: isSel ? 'translateY(-1px)' : 'none',
+                        transition: 'all 0.15s ease',
                       }}>
-                        <span style={{ fontWeight: '600', color: t.text, fontSize: '13px' }}>{t.name}</span>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Off: {t.days.map(dayOfWeekShortname).join(', ')}</span>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '14px', color: isSel ? '#fff' : 'var(--text-main)' }}>
+                          {!isSel && <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: t.accent, flexShrink: 0 }} />}
+                          {t.name}
+                        </span>
+                        <span style={{ fontSize: '11px', fontWeight: 500, color: isSel ? 'rgba(255,255,255,0.9)' : 'var(--text-muted)' }}>
+                          Off: {t.days.map(dayOfWeekShortname).join(', ')}
+                        </span>
+                        {isSel && (
+                          <span style={{
+                            position: 'absolute', top: '10px', right: '10px', width: '22px', height: '22px', borderRadius: '50%',
+                            background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center'
+                          }}>
+                            <Check size={14} color={t.accent} strokeWidth={3.5} />
+                          </span>
+                        )}
                       </button>
                     )
                   })}
@@ -781,7 +801,7 @@ export default function DoctorManagement() {
                       }}>
                         <div style={{
                            width: '36px', height: '36px', borderRadius: '50%',
-                           background: isSel ? '#2E5BFF' : 'rgba(0,0,0,0.05)',
+                           background: isSel ? '#2E5BFF' : 'rgba(128,128,128,0.15)',
                            display: 'flex', alignItems: 'center', justifyContent: 'center'
                         }}>
                            {isSel && <Check color="#fff" size={16} strokeWidth={3} />}

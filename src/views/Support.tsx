@@ -136,7 +136,8 @@ export default function Support() {
         }}>
           <div style={{ padding: '12px', background: 'var(--bg-main)', borderRadius: '8px', border: '1px solid var(--border)' }}>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', marginBottom: '4px' }}>VERSION</div>
-            <div style={{ fontSize: '14px', fontWeight: '700' }}>1.0.0</div>
+            {/* Build ID: git commit + build time, the same ID the Update pill compares */}
+            <div style={{ fontSize: '14px', fontWeight: '700', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', wordBreak: 'break-all' }}>{__APP_BUILD_ID__}</div>
           </div>
           <div style={{ padding: '12px', background: 'var(--bg-main)', borderRadius: '8px', border: '1px solid var(--border)' }}>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '600', marginBottom: '4px' }}>STATUS</div>
